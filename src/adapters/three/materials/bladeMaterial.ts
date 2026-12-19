@@ -37,7 +37,6 @@ export interface BladeUniforms {
   uDirtSoftness: THREE.IUniform<number>;
   uDirtWarp: THREE.IUniform<number>;
   uDirtCut: THREE.IUniform<number>;
-  uDirtBlend: THREE.IUniform<number>;
   uSunDir: THREE.IUniform<THREE.Vector3>;
   uSunColor: THREE.IUniform<THREE.Color>;
   uTransColor: THREE.IUniform<THREE.Color>;
@@ -136,8 +135,6 @@ export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
       uniform float uGradStart;
       uniform float uGradEnd;
       uniform float uGradPower;
-      uniform vec3  uDirtColor;
-      uniform float uDirtBlend;
       uniform vec3  uPatchLush;
       uniform vec3  uPatchDry;
       uniform float uPatchStrength;
@@ -169,8 +166,6 @@ export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
 
       float _pt = pow( clamp( vPatch, 0.0, 1.0 ), uPatchBias );
       _bladeCol = mix( _bladeCol, mix( uPatchLush, uPatchDry, _pt ), uPatchStrength );
-
-      _bladeCol = mix( _bladeCol, uDirtColor, vDirt * uDirtBlend );
 
       vec4 diffuseColor = vec4( _bladeCol * uBrightness, opacity );`,
     );

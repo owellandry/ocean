@@ -4,14 +4,6 @@ import { TERRAIN_CONFIG, type TerrainRendererPort } from '@/features/terrain';
 import { makeBladeGeometry, makeBladeMaterial, type BladeUniforms } from '@/adapters/three/materials/bladeMaterial';
 import { makeGroundMaterial, type GroundUniforms } from '@/adapters/three/materials/groundMaterial';
 
-interface DirtPatch {
-  x: number;
-  z: number;
-  radiusX: number;
-  radiusZ: number;
-  rotation: number;
-}
-
 interface GrassField {
   mesh: THREE.InstancedMesh;
   material: THREE.MeshLambertMaterial;
@@ -38,10 +30,10 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     scene.background = fogColor;
     scene.fog = new THREE.Fog(fogColor, 170, 560);
 
-    const hemi = new THREE.HemisphereLight('#e4f5ff', '#586f43', 1.8);
-    scene.add(hemi);
+    const ambient = new THREE.AmbientLight('#f5f8ff', 0.32);
+    scene.add(ambient);
 
-    const sunlight = new THREE.DirectionalLight('#fff1ca', 2.1);
+    const sunlight = new THREE.DirectionalLight('#fff3d6', 3.0);
     sunlight.position.set(-90, 150, 70);
     sunlight.castShadow = true;
     sunlight.shadow.mapSize.width = 2048;
@@ -69,7 +61,6 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     controls.update();
 
     const random = createRandom(0x0cea71);
-    const patches = createDirtPatches(random);
 
     // ── Shared uniforms (blades + ground read from the same bag) ─────────────
     const u: BladeUniforms & GroundUniforms = {
@@ -91,11 +82,12 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
       uPatchLush: { value: new THREE.Color('#6f9a2a') },
       uPatchDry: { value: new THREE.Color('#b8a94e') },
-      uPatchStrength: { value: 0.35 },
+      // Keep grass albedo spatially uniform; lighting and shadows come from the sun.
+      uPatchStrength: { value: 0.0 },
       uPatchScale: { value: 0.15 },
       uPatchBias: { value: 1.6 },
 
-      uShadowStrength: { value: 0.6 },
+      uShadowStrength: { value: 0.45 },
       uShadowSamples: { value: 4 },
       uShadowSampleY: { value: 0.4 },
       uShadowRadius: { value: 0.3 },
@@ -106,12 +98,11 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       uDirtSoftness: { value: 0.06 },
       uDirtWarp: { value: 0.2 },
       uDirtCut: { value: 1.0 },
-      uDirtBlend: { value: 0.8 },
 
       uSunDir: { value: new THREE.Vector3(0, 1, 0) },
       uSunColor: { value: new THREE.Color(1, 1, 1) },
       uTransColor: { value: new THREE.Color('#c1e54d') },
-      uTransStrength: { value: 2.5 },
+      uTransStrength: { value: 1.6 },
       uTransPower: { value: 3.0 },
       uTransTip: { value: 0.6 },
       uTransShadow: { value: 1.0 },
@@ -135,6 +126,11 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       uGndReliefScale: { value: 0.5 },
       uGndReliefStrength: { value: 0.0 },
     };
+
+    const sunPosition = sunlight.getWorldPosition(new THREE.Vector3());
+    const sunTargetPosition = sunlight.target.getWorldPosition(new THREE.Vector3());
+    u.uSunDir.value.subVectors(sunPosition, sunTargetPosition).normalize();
+    u.uSunColor.value.copy(sunlight.color).multiplyScalar(sunlight.intensity);
 
     // ── Ground ───────────────────────────────────────────────────────────────
     const groundGeo = createGroundGeometry(random);
@@ -164,13 +160,6 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       for (let column = 0; column < columns && instance < grassTufts; column += 1) {
         const x = -halfSize + (column + 0.5 + (random() - 0.5) * 0.6) * spacing;
         const z = -halfSize + (row + 0.5 + (random() - 0.5) * 0.6) * spacing;
-        const inDirt = patches.some((p) => {
-          const dx = (x - p.x) / p.radiusX;
-          const dz = (z - p.z) / p.radiusZ;
-          return dx * dx + dz * dz < 0.72;
-        });
-        if (inDirt) continue;
-
         position.set(x, 0, z);
         rotation.setFromAxisAngle(up, random() * Math.PI * 2);
         const width = 1.4 + random() * 1.4;
@@ -184,7 +173,9 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
     mesh.count = instance;
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true;
+    // The shared dirt mask controls where grass thins out. Avoid dense grass
+    // casting onto itself; self-shadowing 400k tufts creates false dark bands.
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
     scene.add(mesh);
 
@@ -216,16 +207,6 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
       const t = (time - startTime) / 1000;
       grass.updateWind(t);
-
-      // Mirror the directional light into the shader uniforms.
-      sunlight.getWorldPosition(new THREE.Vector3().copy(u.uSunDir.value).negate());
-      sunlight.target.getWorldPosition(new THREE.Vector3());
-      const lightPos = new THREE.Vector3();
-      const targetPos = new THREE.Vector3();
-      sunlight.getWorldPosition(lightPos);
-      sunlight.target.getWorldPosition(targetPos);
-      u.uSunDir.value.subVectors(lightPos, targetPos).normalize();
-      u.uSunColor.value.copy(sunlight.color).multiplyScalar(sunlight.intensity);
 
       renderer.render(scene, camera);
     };
@@ -275,19 +256,6 @@ function createGroundGeometry(random: () => number): THREE.BufferGeometry {
   geometry.rotateX(-Math.PI / 2);
   geometry.computeVertexNormals();
   return geometry;
-}
-
-function createDirtPatches(random: () => number): DirtPatch[] {
-  const margin = TERRAIN_CONFIG.size * 0.06;
-  const halfSize = TERRAIN_CONFIG.size / 2;
-
-  return Array.from({ length: 42 }, () => ({
-    x: (random() * 2 - 1) * (halfSize - margin),
-    z: (random() * 2 - 1) * (halfSize - margin),
-    radiusX: 5 + random() * 12,
-    radiusZ: 4 + random() * 9,
-    rotation: random() * Math.PI,
-  }));
 }
 
 function createRandom(seed: number): () => number {
