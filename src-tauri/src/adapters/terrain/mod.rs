@@ -7,7 +7,7 @@
 //! 3. Using SIMD-optimized math where available
 
 use crate::application::ports::{GrassInstance, TerrainData, TerrainGenerator, TerrainParams};
-use crate::domain::{patch_value, Prng};
+use crate::domain::{Prng, dirt_mask, patch_value};
 
 /// Texture size for baked noise masks (power of 2 for GPU efficiency).
 const MASK_SIZE: usize = 256;
@@ -50,16 +50,16 @@ impl RustTerrainGenerator {
                 }
 
                 // Position with slight randomization.
-                let x = -half_size + (col as f32 + 0.5 + (rng.next() - 0.5) * 0.6) * spacing;
-                let z = -half_size + (row as f32 + 0.5 + (rng.next() - 0.5) * 0.6) * spacing;
+                let x = -half_size + (col as f32 + 0.5 + rng.range(-0.3, 0.3)) * spacing;
+                let z = -half_size + (row as f32 + 0.5 + rng.range(-0.3, 0.3)) * spacing;
 
                 // Random rotation around Y axis.
-                let angle = rng.next() * std::f32::consts::TAU;
+                let angle = rng.range(0.0, std::f32::consts::TAU);
                 let (sin, cos) = angle.sin_cos();
 
                 // Random scale.
-                let width = params.grass_min_width + rng.next() * (params.grass_max_width - params.grass_min_width);
-                let height = params.grass_min_height + rng.next() * (params.grass_max_height - params.grass_min_height);
+                let width = rng.range(params.grass_min_width, params.grass_max_width);
+                let height = rng.range(params.grass_min_height, params.grass_max_height);
 
                 // Build 4x4 transformation matrix (column-major for WebGL/Three.js).
                 // Rotation around Y:
@@ -106,18 +106,15 @@ impl RustTerrainGenerator {
                 let world_z = y as f32 * world_to_tex - 250.0;
 
                 let value = match mask_type {
-                    MaskType::Dirt => {
-                        // Compute dirt mask using FBM.
-                        let p_x = world_x * self.dirt_scale;
-                        let p_z = world_z * self.dirt_scale;
-                        let n = crate::domain::fbm2d(p_x, p_z, 4, 2.03, 0.5, seed);
-                        let threshold = 1.0 - self.dirt_coverage;
-                        let t = (n - (threshold - self.dirt_softness)) / (2.0 * self.dirt_softness);
-                        t.clamp(0.0, 1.0)
-                    }
-                    MaskType::Patch => {
-                        patch_value(world_x, world_z, self.patch_scale, seed)
-                    }
+                    MaskType::Dirt => dirt_mask(
+                        world_x,
+                        world_z,
+                        self.dirt_scale,
+                        self.dirt_coverage,
+                        self.dirt_softness,
+                        seed,
+                    ),
+                    MaskType::Patch => patch_value(world_x, world_z, self.patch_scale, seed),
                 };
 
                 // Store as single-channel luminance (replicate to RGB for sampling).
