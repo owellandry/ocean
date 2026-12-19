@@ -1,0 +1,42 @@
+# Reglas del proyecto Ocean
+
+Estas reglas aplican a todo el repositorio y son la fuente de verdad para cualquier agente.
+
+## Stack y herramientas
+- Usa Bun exclusivamente: `bun install --frozen-lockfile`, `bun run <script>` y `bunx <tool>`.
+- Mantén `bun.lock`; no añadas ni regeneres `package-lock.json`. No uses npm, npx, Yarn ni pnpm.
+- Los comandos `beforeDevCommand` y `beforeBuildCommand` de Tauri deben invocar scripts con Bun.
+- Mantén Tailwind para estilos; no agregues CSS de componentes si una utilidad de Tailwind resuelve el caso.
+
+## Arquitectura hexagonal
+- Mantén la dirección de dependencias: presentación → aplicación → dominio. Los adaptadores implementan puertos de aplicación.
+- El dominio no depende de React, Tauri, red, sistema de archivos ni detalles de infraestructura.
+- La aplicación contiene casos de uso y puertos; los adaptadores traducen entre esos puertos y React, Tauri o el sistema operativo.
+- Inyecta los adaptadores desde los puntos de composición; no los construyas dentro de casos de uso.
+- Mantén módulos pequeños, cohesivos y con una API pública explícita. No importes internals de otro módulo.
+
+## Arranque y rutas
+- `src/main.tsx` solo monta React y carga los estilos globales. `src/App.tsx` solo compone dependencias y el árbol de rutas.
+- `src-tauri/src/main.rs` solo declara módulos y delega el arranque a `adapters::tauri`.
+- No pongas lógica de negocio, estado de pantalla ni comandos Tauri en esos puntos de arranque.
+- Cuando exista navegación, mantenla en `src/presentation/routes/`: `public-routes.tsx` para rutas públicas, `private-routes.tsx` para rutas autenticadas e `index.ts` para componerlas. No pongas rutas en `App.tsx`.
+- No crees rutas, guards ni dependencias de routing vacías antes de que exista navegación real.
+
+## Módulos de funcionalidad
+- Organiza cada funcionalidad verticalmente en `src/features/<feature>/`; no repartas su lógica por carpetas globales.
+- Cada módulo expone su API desde `index.ts`; importa internals dentro del módulo y exporta solo lo que otros módulos necesitan.
+- Separa responsabilidades con `<feature>.logic.ts` (casos de uso, estado y coordinación), `<feature>.visual.tsx` (UI y Tailwind, recibe datos y callbacks) y `<feature>.shared.ts` (tipos, constantes y helpers privados del módulo).
+- Si un helper compartido contiene JSX, usa extensión `.tsx`. No mezcles lógica de negocio en componentes visuales.
+- Lo compartido solo dentro de una funcionalidad permanece en ella. Lo reutilizado entre funcionalidades va en `src/shared/`, separado en `ui/`, `application/` o `domain/` según su responsabilidad.
+- Comparte componentes visuales de aplicación desde `src/shared/ui/`; no confundas esos componentes con helpers privados de una funcionalidad.
+- Otro módulo solo consume la API de `index.ts`, nunca rutas internas como `features/login/login.logic`.
+
+## Backend Tauri
+- Mantén los casos de uso en `src-tauri/src/application/use_cases/`, sus contratos en `application/ports/`, modelos puros en `domain/` y los comandos/servicios externos en `adapters/`.
+- Los comandos Tauri validan y traducen DTOs; delegan el trabajo a casos de uso. No acceden directamente a infraestructura fuera de adaptadores.
+- Propaga errores con contexto y evita `unwrap`, fallos silenciosos o valores de éxito inventados.
+
+## Validación de cambios
+- Añade pruebas enfocadas al comportamiento nuevo o corregido.
+- Para cambios frontend ejecuta `bun run build`; para backend ejecuta `cargo test --manifest-path src-tauri/Cargo.toml` y `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check`.
+- Actualiza estas reglas cuando cambie la estructura o las herramientas del proyecto.
