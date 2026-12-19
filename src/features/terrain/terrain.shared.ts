@@ -29,10 +29,6 @@ export const TERRAIN_SCALE = {
   grassMaxWidthMeters: 0.05,
 } as const;
 
-export type TerrainCameraMode = 'first-person' | 'third-person';
-
 export interface TerrainRendererPort {
   mount(canvas: HTMLCanvasElement): Promise<() => void>;
-  setCameraMode(mode: TerrainCameraMode): void;
-  setPaused(paused: boolean): void;
 }
