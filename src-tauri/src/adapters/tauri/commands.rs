@@ -1,0 +1,25 @@
+use serde::Serialize;
+use tauri::State;
+
+use crate::adapters::SystemClock;
+use crate::application::use_cases;
+
+#[derive(Serialize)]
+pub struct TimePayload {
+    message: String,
+    timestamp: i64,
+}
+
+#[tauri::command]
+pub fn greet(name: String) -> String {
+    use_cases::greet_user::execute(&name)
+}
+
+#[tauri::command]
+pub fn get_time(clock: State<'_, SystemClock>) -> Result<TimePayload, String> {
+    let system_time = use_cases::get_current_time::execute(&*clock)?;
+    Ok(TimePayload {
+        message: "Hora actual del sistema".to_string(),
+        timestamp: system_time.unix_timestamp,
+    })
+}
