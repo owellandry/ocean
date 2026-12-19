@@ -15,6 +15,7 @@ Estas reglas aplican a todo el repositorio y son la fuente de verdad para cualqu
 - Los comandos `beforeDevCommand` y `beforeBuildCommand` de Tauri deben invocar scripts con Bun.
 - Añade dependencias solo cuando una funcionalidad concreta las necesite; evalúa alternativas mantenidas y compatibles antes de instalarlas con Bun.
 - Three.js es el motor 3D actual. Mantén su uso bajo `src/adapters/three/`; no añadas otra integración gráfica salvo que resuelva una necesidad concreta.
+- Los elementos del mismo mundo (terreno, nubes, agua y vegetación) comparten `Scene`, `Camera` y `WebGLRenderer`; no renderices objetos del mundo en canvases superpuestos con cámaras independientes.
 - Mantén Tailwind para estilos; no agregues CSS de componentes si una utilidad de Tailwind resuelve el caso.
 
 ## Arquitectura hexagonal
