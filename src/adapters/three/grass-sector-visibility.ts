@@ -14,7 +14,7 @@ export class GrassSectorVisibility {
   cellsInView(x: number, z: number, camera: THREE.PerspectiveCamera): GrassCell[] {
     camera.updateMatrixWorld(true);
     this.cameraViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    return this.cellsInFrustum(x, z, camera, this.cameraViewProjection);
+    return this.cellsInFrustum(x, z, this.cameraViewProjection);
   }
 
   cellsInPredictedView(
@@ -32,13 +32,12 @@ export class GrassSectorVisibility {
       this.predictedCamera.projectionMatrix,
       this.predictedCamera.matrixWorldInverse,
     );
-    return this.cellsInFrustum(x, z, this.predictedCamera, this.predictedViewProjection);
+    return this.cellsInFrustum(x, z, this.predictedViewProjection);
   }
 
   private cellsInFrustum(
     x: number,
     z: number,
-    camera: THREE.PerspectiveCamera,
     viewProjection: THREE.Matrix4,
   ): GrassCell[] {
     this.viewFrustum.setFromProjectionMatrix(viewProjection);

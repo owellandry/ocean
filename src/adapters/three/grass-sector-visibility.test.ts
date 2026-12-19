@@ -34,3 +34,14 @@ test('only keeps sectors inside the first-person camera frustum', () => {
   expect(backward).toContain('-1,2');
   expect(backward).not.toContain('1,-2');
 });
+
+test('predicts sectors in the direction the camera is turning', () => {
+  const visibility = new GrassSectorVisibility(request);
+  const camera = new THREE.PerspectiveCamera(42, 4 / 3, 0.1, 900);
+  camera.position.set(0, 15, 0);
+  camera.rotation.order = 'YXZ';
+  camera.updateProjectionMatrix();
+
+  const predicted = visibility.cellsInPredictedView(0, 0, camera, Math.PI);
+  expect(predicted.map(({ q, r }) => `${q},${r}`)).toContain('-1,2');
+});

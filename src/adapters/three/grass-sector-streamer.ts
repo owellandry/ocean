@@ -36,6 +36,10 @@ export interface GrassSectorWorkerResult {
 }
 
 const GRASS_SECTOR_REVEAL_SECONDS = 0.42;
+const LOOKAHEAD_SECONDS = 0.32;
+const MAX_LOOKAHEAD_YAW = Math.PI * 0.4;
+const MIN_LOOK_SPEED = 0.25;
+const LOOK_SPEED_DECAY_SECONDS = 0.18;
 
 export function createGrassSectorWorker(): Worker | null {
   try {
@@ -52,12 +56,15 @@ export class GrassSectorStreamer {
   private readonly bladeMaterials: THREE.MeshLambertMaterial[];
   private readonly readySectors: GrassSector[];
   private readonly wantedSectorKeys: Set<string>;
+  private readonly prefetchSectorKeys = new Set<string>();
   private readonly pendingLoads: GrassCell[] = [];
   private readonly pendingKeys = new Set<string>();
   private readonly inFlightKeys = new Set<string>();
   private readonly visibility: GrassSectorVisibility;
   private grassAnchor: GrassCell;
   private worker: Worker | null;
+  private lastCameraYaw = 0;
+  private lookYawVelocity = 0;
 
   private readonly onWorkerMessage = (event: MessageEvent<GrassSectorWorkerResult>) => {
     const result = event.data;
@@ -69,14 +76,14 @@ export class GrassSectorStreamer {
       const failed = [...this.inFlightKeys];
       this.inFlightKeys.clear();
       for (const pending of failed) {
-        if (!this.wantedSectorKeys.has(pending)) continue;
+        if (!this.isDesired(pending)) continue;
         const [q, r] = pending.split(',').map(Number);
         this.queueSector({ q: q ?? 0, r: r ?? 0 });
       }
-      if (this.wantedSectorKeys.has(key)) this.queueSector({ q: result.q, r: result.r });
+      if (this.isDesired(key)) this.queueSector({ q: result.q, r: result.r });
       return;
     }
-    if (!result.matrices || !this.wantedSectorKeys.has(key)) return;
+    if (!result.matrices || !this.isDesired(key)) return;
     this.readySectors.push({ q: result.q, r: result.r, matrices: new Float32Array(result.matrices) });
   };
 
@@ -86,7 +93,7 @@ export class GrassSectorStreamer {
     const failed = [...this.inFlightKeys];
     this.inFlightKeys.clear();
     for (const key of failed) {
-      if (!this.wantedSectorKeys.has(key)) continue;
+      if (!this.isDesired(key)) continue;
       const [q, r] = key.split(',').map(Number);
       this.queueSector({ q: q ?? 0, r: r ?? 0 });
     }
@@ -121,6 +128,7 @@ export class GrassSectorStreamer {
   }
 
   update(x: number, z: number, dt: number, camera: THREE.PerspectiveCamera): void {
+    this.updateLookIntent(dt, camera.rotation.y);
     this.sync(x, z, camera);
     this.processStreaming(x, z);
     this.updateReveals(dt);
@@ -198,35 +206,46 @@ export class GrassSectorStreamer {
 
   private queueSector(cell: GrassCell): void {
     const key = grassSectorKey(cell);
-    if (this.pendingKeys.has(key) || this.inFlightKeys.has(key) || this.grassMeshes.has(key)) return;
+    if (
+      !this.isDesired(key) ||
+      this.pendingKeys.has(key) ||
+      this.inFlightKeys.has(key) ||
+      this.grassMeshes.has(key) ||
+      this.readySectors.some((sector) => grassSectorKey(sector) === key)
+    ) return;
     this.pendingLoads.push(cell);
     this.pendingKeys.add(key);
   }
 
   private processStreaming(x: number, z: number): void {
     sortGrassCellsByDistance(this.readySectors, x, z, this.request.hexSide);
-    const ready = this.readySectors.shift();
-    if (ready) {
-      this.mount(ready);
+    const readyIndex = this.readySectors.findIndex((sector) => this.wantedSectorKeys.has(grassSectorKey(sector)));
+    if (readyIndex >= 0) {
+      const [ready] = this.readySectors.splice(readyIndex, 1);
+      if (ready) this.mount(ready);
       return;
     }
 
     sortGrassCellsByDistance(this.pendingLoads, x, z, this.request.hexSide);
-    while (this.pendingLoads.length > 0) {
-      const next = this.pendingLoads.shift();
-      if (!next) break;
+    const visibleIndex = this.pendingLoads.findIndex((pending) => this.wantedSectorKeys.has(grassSectorKey(pending)));
+    const [next] = visibleIndex >= 0
+      ? this.pendingLoads.splice(visibleIndex, 1)
+      : this.pendingLoads.splice(0, 1);
+    if (next) {
       const key = grassSectorKey(next);
       this.pendingKeys.delete(key);
-      if (!this.wantedSectorKeys.has(key) || this.grassMeshes.has(key) || this.inFlightKeys.has(key)) continue;
+      if (!this.isDesired(key) || this.grassMeshes.has(key) || this.inFlightKeys.has(key)) return;
 
       if (this.worker) {
         this.inFlightKeys.add(key);
         this.worker.postMessage({ request: this.request, q: next.q, r: next.r });
       } else {
         const sector = generateGrassSector(this.request, next.q, next.r);
-        if (sector && this.wantedSectorKeys.has(key)) this.mount(sector);
+        if (sector && this.isDesired(key)) {
+          if (this.wantedSectorKeys.has(key)) this.mount(sector);
+          else this.readySectors.push(sector);
+        }
       }
-      break;
     }
   }
 
@@ -234,16 +253,34 @@ export class GrassSectorStreamer {
     const cell = grassCellAt(x, z, this.request.hexSide);
     const wanted = this.visibleCells(x, z, camera);
     const wantedKeys = new Set(wanted.map(grassSectorKey));
+    const yawOffset = THREE.MathUtils.clamp(
+      this.lookYawVelocity * LOOKAHEAD_SECONDS,
+      -MAX_LOOKAHEAD_YAW,
+      MAX_LOOKAHEAD_YAW,
+    );
+    const prefetch = Math.abs(this.lookYawVelocity) >= MIN_LOOK_SPEED
+      ? this.visibility.cellsInPredictedView(x, z, camera, yawOffset)
+          .filter((candidate) => !wantedKeys.has(grassSectorKey(candidate)))
+      : [];
+    const prefetchKeys = new Set(prefetch.map(grassSectorKey));
     const sameView =
       cell.q === this.grassAnchor.q &&
       cell.r === this.grassAnchor.r &&
-      wantedKeys.size === this.wantedSectorKeys.size &&
-      [...wantedKeys].every((key) => this.wantedSectorKeys.has(key));
+      sameKeys(wantedKeys, this.wantedSectorKeys) &&
+      sameKeys(prefetchKeys, this.prefetchSectorKeys);
     if (sameView) return;
     this.grassAnchor = cell;
 
     this.wantedSectorKeys.clear();
     for (const key of wantedKeys) this.wantedSectorKeys.add(key);
+    this.prefetchSectorKeys.clear();
+    for (const key of prefetchKeys) this.prefetchSectorKeys.add(key);
+
+    for (const key of this.grassMeshes.keys()) {
+      if (this.wantedSectorKeys.has(key)) continue;
+      const [q, r] = key.split(',').map(Number);
+      this.drop({ q: q ?? 0, r: r ?? 0 });
+    }
 
     const loaded: GrassCell[] = [
       ...this.grassMeshes.keys(),
@@ -254,15 +291,15 @@ export class GrassSectorStreamer {
       const [q, r] = key.split(',').map(Number);
       return { q: q ?? 0, r: r ?? 0 };
     });
-    const plan = planGrassStreaming(loaded, wanted);
+    const plan = planGrassStreaming(loaded, [...wanted, ...prefetch]);
     for (const drop of plan.drop) this.drop(drop);
     for (let index = this.readySectors.length - 1; index >= 0; index -= 1) {
       const ready = this.readySectors[index];
-      if (ready && !this.wantedSectorKeys.has(grassSectorKey(ready))) this.readySectors.splice(index, 1);
+      if (ready && !this.isDesired(grassSectorKey(ready))) this.readySectors.splice(index, 1);
     }
     for (let index = this.pendingLoads.length - 1; index >= 0; index -= 1) {
       const queued = this.pendingLoads[index];
-      if (!queued || this.wantedSectorKeys.has(grassSectorKey(queued))) continue;
+      if (!queued || this.isDesired(grassSectorKey(queued))) continue;
       this.pendingKeys.delete(grassSectorKey(queued));
       this.pendingLoads.splice(index, 1);
     }
@@ -275,6 +312,25 @@ export class GrassSectorStreamer {
     return this.visibility.cellsInView(x, z, camera);
   }
 
+  private updateLookIntent(dt: number, cameraYaw: number): void {
+    const yawDelta = Math.atan2(
+      Math.sin(cameraYaw - this.lastCameraYaw),
+      Math.cos(cameraYaw - this.lastCameraYaw),
+    );
+    this.lastCameraYaw = cameraYaw;
+    if (dt <= 0) return;
+    if (Math.abs(yawDelta) > 0.0001) {
+      this.lookYawVelocity = yawDelta / dt;
+      return;
+    }
+    this.lookYawVelocity *= Math.exp(-dt / LOOK_SPEED_DECAY_SECONDS);
+    if (Math.abs(this.lookYawVelocity) < MIN_LOOK_SPEED) this.lookYawVelocity = 0;
+  }
+
+  private isDesired(key: string): boolean {
+    return this.wantedSectorKeys.has(key) || this.prefetchSectorKeys.has(key);
+  }
+
   private drop(cell: GrassCell): void {
     const key = grassSectorKey(cell);
     const mesh = this.grassMeshes.get(key);
@@ -285,6 +341,10 @@ export class GrassSectorStreamer {
     this.grassEntries.get(key)?.geometries.forEach((geometry) => geometry.dispose());
     this.grassEntries.delete(key);
   }
+}
+
+function sameKeys(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  return left.size === right.size && [...left].every((key) => right.has(key));
 }
 
 function createGrassMesh(
