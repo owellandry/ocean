@@ -154,8 +154,8 @@ test('ordena los sectores desde el más cercano al jugador', () => {
   expect(cells).toEqual([{ q: 0, r: 0 }, { q: 0, r: -1 }, { q: 1, r: -2 }]);
 });
 
-test('tres anillos cubren los 37 sectores alrededor del spawn', () => {
-  expect(activeGrassCells(0, 0, 50, 3, 500)).toHaveLength(37);
+test('cuatro anillos cubren los 55 sectores que intersectan el mapa', () => {
+  expect(activeGrassCells(0, 0, 50, 4, 500)).toHaveLength(55);
 });
 
 test('el LOD selecciona el nivel de los anillos configurados', () => {

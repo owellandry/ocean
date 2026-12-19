@@ -4,8 +4,8 @@ export const TERRAIN_CONFIG = {
   groundSegments: 80,
   /** Flat-to-vertex length of a grass sector, in meters. */
   hexSideMeters: 5,
-  /** Three rings include the full map; distant grass uses progressively cheaper LODs. */
-  activeRings: 3,
+  /** Four candidate rings extend visibility; the camera frustum filters out unseen sectors. */
+  activeRings: 4,
 } as const;
 
 export const GRASS_LOD = [
