@@ -18,11 +18,19 @@ export {
 } from './grass-sectors.logic';
 export type { GrassCell, GrassSector, GrassSectorRequest } from './grass-sectors.logic';
 export {
+  cameraFlightBasis,
   cameraPlanarBasis,
+  stepCreativeFlight,
   stepCharacter,
+  wishFromFlightAxes,
   wishFromAxes,
 } from './character-motion.logic';
-export type { CharacterMotion, MotionTuning } from './character-motion.logic';
+export type {
+  CharacterMotion,
+  FlightBasis,
+  FlightInput,
+  MotionTuning,
+} from './character-motion.logic';
 export {
   canGrowGrassAt,
   conformGrassSectorToTerrain,

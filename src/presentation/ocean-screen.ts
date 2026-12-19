@@ -22,16 +22,31 @@ export async function mountOceanScreen(
         data-mode-hint
         class="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full border border-white/40 bg-white/30 px-4 py-2 text-center text-xs text-emerald-950/80 shadow backdrop-blur-md sm:bottom-8"
       >
-        Clic para mirar · WASD caminar · Shift correr · Espacio saltar · Esc liberar cursor
+        Clic para mirar · WASD caminar · Shift correr · Espacio saltar · C modo creativo
       </div>
     </main>
   `;
 
   const canvas = root.querySelector<HTMLCanvasElement>('[data-terrain-canvas]');
   if (!canvas) throw new Error('No se pudo construir la interfaz de Ocean.');
+  const modeHint = root.querySelector<HTMLElement>('[data-mode-hint]');
+  const normalHint = 'Clic para mirar · WASD caminar · Shift correr · Espacio saltar · C modo creativo';
+  const creativeHint = 'Modo creativo · WASD volar · Espacio subir · Ctrl bajar · Shift turbo · C volver';
+  const onCreativeModeChange = (event: Event) => {
+    if (!(event instanceof CustomEvent) || typeof event.detail !== 'boolean' || !modeHint) return;
+    modeHint.textContent = event.detail ? creativeHint : normalHint;
+  };
+  canvas.addEventListener('ocean:creative-mode-change', onCreativeModeChange);
 
-  const disposeRenderer = await terrainRenderer.mount(canvas);
+  let disposeRenderer: () => void;
+  try {
+    disposeRenderer = await terrainRenderer.mount(canvas);
+  } catch (error) {
+    canvas.removeEventListener('ocean:creative-mode-change', onCreativeModeChange);
+    throw error;
+  }
   return () => {
+    canvas.removeEventListener('ocean:creative-mode-change', onCreativeModeChange);
     disposeRenderer();
     root.replaceChildren();
   };

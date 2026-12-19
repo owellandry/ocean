@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import {
+  cameraFlightBasis,
   cameraPlanarBasis,
+  stepCreativeFlight,
   stepCharacter,
+  wishFromFlightAxes,
   wishFromAxes,
   type CharacterMotion,
   type MotionTuning,
@@ -27,6 +30,9 @@ const MOVE_CODES = new Set([
   'ArrowRight',
   'ShiftLeft',
   'ShiftRight',
+  'Space',
+  'ControlLeft',
+  'ControlRight',
 ]);
 
 export class TerrainPlayerController {
@@ -34,6 +40,7 @@ export class TerrainPlayerController {
   private readonly cameraForward = new THREE.Vector3();
   private motion: CharacterMotion;
   private jumpQueued = false;
+  private creativeMode = false;
   private yaw = 0;
   private pitch = -0.18;
 
@@ -69,6 +76,32 @@ export class TerrainPlayerController {
   update(dt: number): void {
     const { camera, characterHeight, motionTuning } = this.options;
     camera.getWorldDirection(this.cameraForward);
+    if (this.creativeMode) {
+      const basis = cameraFlightBasis(
+        this.cameraForward.x,
+        this.cameraForward.y,
+        this.cameraForward.z,
+      );
+      const wish = wishFromFlightAxes(
+        basis,
+        axis(this.heldKeys, 'KeyW', 'ArrowUp', 'KeyS', 'ArrowDown'),
+        axis(this.heldKeys, 'KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft'),
+        axis(this.heldKeys, 'Space', 'Space', 'ControlLeft', 'ControlRight'),
+      );
+      this.motion = stepCreativeFlight(
+        this.motion,
+        { wishX: wish.x, wishY: wish.y, wishZ: wish.z, dt, boost: this.isSprinting() },
+        motionTuning,
+      );
+      camera.position.set(
+        this.motion.x,
+        this.motion.y - characterHeight / 2 + characterHeight * 0.86,
+        this.motion.z,
+      );
+      camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      return;
+    }
+
     const basis = cameraPlanarBasis(this.cameraForward.x, this.cameraForward.y, this.cameraForward.z);
     const wish = wishFromAxes(
       basis,
@@ -82,7 +115,7 @@ export class TerrainPlayerController {
         wishZ: wish.z,
         jump: this.jumpQueued,
         dt,
-        sprint: this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight'),
+        sprint: this.isSprinting(),
       },
       motionTuning,
     );
@@ -108,10 +141,21 @@ export class TerrainPlayerController {
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (isTyping(event)) return;
+    if (event.code === 'KeyC' && !event.repeat) {
+      event.preventDefault();
+      this.creativeMode = !this.creativeMode;
+      this.jumpQueued = false;
+      this.options.canvas.dispatchEvent(
+        new CustomEvent<boolean>('ocean:creative-mode-change', { detail: this.creativeMode }),
+      );
+      return;
+    }
     if (event.code === 'Space') {
       event.preventDefault();
-      this.jumpQueued = true;
-      return;
+      if (!this.creativeMode) {
+        this.jumpQueued = true;
+        return;
+      }
     }
     if (!MOVE_CODES.has(event.code)) return;
     event.preventDefault();
@@ -143,6 +187,10 @@ export class TerrainPlayerController {
     this.yaw -= event.movementX * 0.002;
     this.pitch = THREE.MathUtils.clamp(this.pitch - event.movementY * 0.002, -1.45, 1.45);
   };
+
+  private isSprinting(): boolean {
+    return this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight');
+  }
 }
 
 function axis(keys: ReadonlySet<string>, positive: string, positiveAlias: string, negative: string, negativeAlias: string): number {

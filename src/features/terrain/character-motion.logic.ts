@@ -8,6 +8,15 @@ export interface PlanarBasis {
   rightZ: number;
 }
 
+export interface FlightBasis {
+  forwardX: number;
+  forwardY: number;
+  forwardZ: number;
+  rightX: number;
+  rightY: number;
+  rightZ: number;
+}
+
 export interface CharacterMotion {
   x: number;
   y: number;
@@ -26,7 +35,17 @@ export interface MotionInput {
   sprint?: boolean;
 }
 
-const SPRINT_SPEED_MULTIPLIER = 1.6;
+export interface FlightInput {
+  wishX: number;
+  wishY: number;
+  wishZ: number;
+  dt: number;
+  boost?: boolean;
+}
+
+const SPRINT_SPEED_MULTIPLIER = 3;
+const CREATIVE_SPEED_MULTIPLIER = 12;
+const CREATIVE_BOOST_MULTIPLIER = 6;
 
 export interface MotionTuning {
   walkSpeed: number;
@@ -60,10 +79,47 @@ export function cameraPlanarBasis(forwardX: number, forwardY: number, forwardZ: 
   return { forwardX: x, forwardZ: z, rightX: -z, rightZ: x };
 }
 
+export function cameraFlightBasis(forwardX: number, forwardY: number, forwardZ: number): FlightBasis {
+  const length = Math.hypot(forwardX, forwardY, forwardZ);
+  const normalizedForward = length < 1e-5
+    ? { x: 0, y: 0, z: -1 }
+    : { x: forwardX / length, y: forwardY / length, z: forwardZ / length };
+  const rightLength = Math.hypot(normalizedForward.x, normalizedForward.z);
+  const right = rightLength < 1e-5
+    ? { x: 1, y: 0, z: 0 }
+    : {
+        x: -normalizedForward.z / rightLength,
+        y: 0,
+        z: normalizedForward.x / rightLength,
+      };
+
+  return {
+    forwardX: normalizedForward.x,
+    forwardY: normalizedForward.y,
+    forwardZ: normalizedForward.z,
+    rightX: right.x,
+    rightY: right.y,
+    rightZ: right.z,
+  };
+}
+
 /** Camera-relative stick. Diagonal input is normalized later by the step. */
 export function wishFromAxes(basis: PlanarBasis, forwardAxis: number, strafeAxis: number): { x: number; z: number } {
   return {
     x: basis.forwardX * forwardAxis + basis.rightX * strafeAxis,
+    z: basis.forwardZ * forwardAxis + basis.rightZ * strafeAxis,
+  };
+}
+
+export function wishFromFlightAxes(
+  basis: FlightBasis,
+  forwardAxis: number,
+  strafeAxis: number,
+  verticalAxis: number,
+): { x: number; y: number; z: number } {
+  return {
+    x: basis.forwardX * forwardAxis + basis.rightX * strafeAxis,
+    y: basis.forwardY * forwardAxis + basis.rightY * strafeAxis + verticalAxis,
     z: basis.forwardZ * forwardAxis + basis.rightZ * strafeAxis,
   };
 }
@@ -106,6 +162,30 @@ export function stepCharacter(state: CharacterMotion, input: MotionInput, tuning
   }
 
   return { x, y, z, velocityY, grounded, yaw };
+}
+
+export function stepCreativeFlight(
+  state: CharacterMotion,
+  input: FlightInput,
+  tuning: MotionTuning,
+): CharacterMotion {
+  const dt = Math.min(Math.max(input.dt, 0), 0.05);
+  const wishLength = Math.hypot(input.wishX, input.wishY, input.wishZ);
+  if (wishLength <= 1e-6 || dt === 0) {
+    return { ...state, velocityY: 0, grounded: false };
+  }
+
+  const speed = tuning.walkSpeed *
+    CREATIVE_SPEED_MULTIPLIER *
+    (input.boost ? CREATIVE_BOOST_MULTIPLIER : 1);
+  const x = clamp(state.x + (input.wishX / wishLength) * speed * dt, tuning.minX, tuning.maxX);
+  const y = state.y + (input.wishY / wishLength) * speed * dt;
+  const z = clamp(state.z + (input.wishZ / wishLength) * speed * dt, tuning.minZ, tuning.maxZ);
+  const horizontalLength = Math.hypot(input.wishX, input.wishZ);
+  const yaw = horizontalLength > 1e-6
+    ? yawFacingNegativeZ(input.wishX, input.wishZ)
+    : state.yaw;
+  return { x, y, z, velocityY: 0, grounded: false, yaw };
 }
 
 function clamp(value: number, min: number, max: number): number {

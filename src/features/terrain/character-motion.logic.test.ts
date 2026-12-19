@@ -1,8 +1,11 @@
 import { expect, test } from 'bun:test';
 import * as THREE from 'three';
 import {
+  cameraFlightBasis,
   cameraPlanarBasis,
+  stepCreativeFlight,
   stepCharacter,
+  wishFromFlightAxes,
   wishFromAxes,
   type CharacterMotion,
   type MotionTuning,
@@ -112,7 +115,49 @@ test('mantener shift aumenta la velocidad sin cambiar la dirección', () => {
   );
 
   expect(sprinting.z).toBeLessThan(normal.z);
-  expect(Math.abs(sprinting.z / normal.z)).toBeCloseTo(1.6);
+  expect(Math.abs(sprinting.z / normal.z)).toBeCloseTo(3);
+});
+
+test('el modo creativo vuela en tres ejes y shift activa el turbo', () => {
+  const basis = cameraFlightBasis(0, 0.6, -0.8);
+  const wish = wishFromFlightAxes(basis, 1, 0, 0);
+  const normalFlight = stepCreativeFlight(
+    resting(),
+    { wishX: wish.x, wishY: wish.y, wishZ: wish.z, dt: 1 / 60 },
+    tuning,
+  );
+  const boostedFlight = stepCreativeFlight(
+    resting(),
+    { wishX: wish.x, wishY: wish.y, wishZ: wish.z, dt: 1 / 60, boost: true },
+    tuning,
+  );
+
+  expect(normalFlight.y).toBeGreaterThan(resting().y);
+  expect(normalFlight.z).toBeLessThan(resting().z);
+  expect(boostedFlight.y - resting().y).toBeCloseTo((normalFlight.y - resting().y) * 6);
+  expect(boostedFlight.grounded).toBe(false);
+});
+
+test('el modo creativo permite subir y bajar verticalmente y respeta los límites del mapa', () => {
+  const ascending = stepCreativeFlight(
+    resting(),
+    { wishX: 0, wishY: 1, wishZ: 0, dt: 1 / 60 },
+    tuning,
+  );
+  const descending = stepCreativeFlight(
+    { ...resting(), y: 30 },
+    { wishX: 0, wishY: -1, wishZ: 0, dt: 1 / 60 },
+    tuning,
+  );
+  const atBoundary = stepCreativeFlight(
+    { ...resting(), x: tuning.maxX },
+    { wishX: 1, wishY: 0, wishZ: 0, dt: 1 / 60 },
+    tuning,
+  );
+
+  expect(ascending.y).toBeGreaterThan(resting().y);
+  expect(descending.y).toBeLessThan(30);
+  expect(atBoundary.x).toBe(tuning.maxX);
 });
 
 test('el personaje no sale del prado', () => {
