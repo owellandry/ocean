@@ -39,7 +39,10 @@ interface GrassSectorEntry {
   geometries: THREE.BufferGeometry[];
   total: number;
   tier: number;
+  revealProgress: number;
 }
+
+const GRASS_SECTOR_REVEAL_SECONDS = 0.55;
 
 interface GrassSectorWorkerResult {
   q: number;
@@ -310,7 +313,18 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
         state.tier = tier;
         mesh.geometry = state.geometries[tier]!;
         mesh.material = bladeMaterials[tier]!;
-        mesh.count = Math.max(1, Math.ceil(state.total * GRASS_LOD[tier]!.density));
+        mesh.count = Math.ceil(state.total * GRASS_LOD[tier]!.density * state.revealProgress);
+      }
+    };
+
+    const updateGrassReveals = (dt: number) => {
+      for (const [key, state] of grassEntries) {
+        if (state.revealProgress >= 1) continue;
+        state.revealProgress = Math.min(1, state.revealProgress + dt / GRASS_SECTOR_REVEAL_SECONDS);
+        const mesh = grassMeshes.get(key);
+        if (mesh) {
+          mesh.count = Math.ceil(state.total * GRASS_LOD[state.tier]!.density * state.revealProgress);
+        }
       }
     };
 
@@ -633,6 +647,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       character.rotation.y = motion.yaw;
       syncGrass(motion.x, motion.z);
       processGrassStreaming();
+      updateGrassReveals(dt);
       u.uCharXZ.value.set(motion.x, motion.z);
 
       if (motion.x !== lastShadowX || motion.y !== lastShadowY || motion.z !== lastShadowZ) {
@@ -855,7 +870,7 @@ function createGrassMesh(
     throw new Error('No se pudo reservar el buffer de instancias del pasto.');
   }
   destination.set(sector.matrices);
-  mesh.count = Math.max(1, Math.ceil(total * GRASS_LOD[tier]!.density));
+  mesh.count = 0;
   mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
   mesh.instanceMatrix.needsUpdate = true;
   mesh.castShadow = false;
@@ -865,7 +880,7 @@ function createGrassMesh(
   // mesh, frustum culling hides a sector as soon as the camera leaves (0, 0).
   const center = hexCenter(sector.q, sector.r, hexSide);
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(center.x, 0, center.z), hexSide + maxHeight);
-  return { mesh, state: { geometries, total, tier } };
+  return { mesh, state: { geometries, total, tier, revealProgress: 0 } };
 }
 
 function sampleMaskRed(mask: Uint8Array, x: number, z: number): number {

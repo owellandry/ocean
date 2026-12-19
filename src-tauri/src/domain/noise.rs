@@ -42,11 +42,13 @@ fn hash2d(x: i32, y: i32, seed: u32) -> f32 {
 }
 
 /// Value noise at integer coordinates.
+#[cfg(test)]
 fn value_noise(xi: i32, yi: i32, seed: u32) -> f32 {
     hash2d(xi, yi, seed)
 }
 
 /// Smoothed value noise with bilinear interpolation.
+#[cfg(test)]
 pub fn noise2d(x: f32, y: f32, seed: u32) -> f32 {
     let xi = x.floor() as i32;
     let yi = y.floor() as i32;
@@ -69,6 +71,7 @@ pub fn noise2d(x: f32, y: f32, seed: u32) -> f32 {
 }
 
 /// Fractal Brownian Motion - layered noise for natural variation.
+#[cfg(test)]
 pub fn fbm2d(x: f32, y: f32, octaves: u32, lacunarity: f32, gain: f32, seed: u32) -> f32 {
     let mut value = 0.0;
     let mut amplitude = 0.5;

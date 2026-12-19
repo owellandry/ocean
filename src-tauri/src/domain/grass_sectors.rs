@@ -76,6 +76,7 @@ pub fn axial_round(q: f32, r: f32) -> Axial {
     }
 }
 
+#[cfg(test)]
 pub fn cube_distance(a: Axial, b: Axial) -> i32 {
     let dq = (a.q - b.q).abs();
     let dr = (a.r - b.r).abs();
