@@ -83,6 +83,15 @@ export function makeGroundMaterial(
       uniform float uGndReliefStrength;
       uniform int   uShadowSamples;
       uniform float uShadowStrength;
+      uniform vec2  uCharXZ;
+      uniform float uShadowReach;
+      float maskLod(vec2 worldXZ, float scale) {
+        vec2 uv = (worldXZ * scale + 250.0) / 500.0;
+        vec2 dx = dFdx(uv);
+        vec2 dy = dFdy(uv);
+        float texelSpan = max(length(dx), length(dy)) * 256.0;
+        return max(0.0, log2(max(texelSpan, 1.0)));
+      }
       #ifdef USE_SHADOWMAP
         varying vec4 vGndShCoord[ MAX_SHADOW_TAPS ];
       #endif\n` +
@@ -93,8 +102,10 @@ export function makeGroundMaterial(
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `#include <opaque_fragment>
+      float _gShadow = 1.0;
       #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-        {
+        vec2 _dc = vGndXZ - uCharXZ;
+        if ( dot( _dc, _dc ) < uShadowReach * uShadowReach ) {
           DirectionalLightShadow _dls = directionalLightShadows[ 0 ];
           float _sSum = 0.0;
           int   _sN   = 0;
@@ -110,10 +121,10 @@ export function makeGroundMaterial(
             );
             _sN++;
           }
-          float _gShadow = _sSum / float( max( _sN, 1 ) );
-          gl_FragColor.rgb *= ( 1.0 - uShadowStrength * ( 1.0 - _gShadow ) );
+          _gShadow = _sSum / float( max( _sN, 1 ) );
         }
-      #endif`,
+      #endif
+      gl_FragColor.rgb *= ( 1.0 - uShadowStrength * ( 1.0 - _gShadow ) );`,
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -134,19 +145,28 @@ export function makeGroundMaterial(
 
     shader.fragmentShader = shader.fragmentShader.replace(
       'vec4 diffuseColor = vec4( diffuse, opacity );',
-      `float _dirt = sampleDirtMask( vGndXZ );
+      `float _dirtLod = maskLod( vGndXZ, 1.0 );
+      float _dirt = sampleDirtMaskAtLod( vGndXZ, _dirtLod );
+      float _patchLod = maskLod( vGndXZ, uPatchScale );
 
-      float _pt = pow( clamp( samplePatchMask( vGndXZ * uPatchScale ), 0.0, 1.0 ), uPatchBias );
-      vec3 _grassTint = mix( uGrassBottom, mix( uPatchLush, uPatchDry, _pt ), uPatchStrength );
+      vec3 _grassTint = uGrassBottom;
+      if ( uPatchStrength > 0.001 ) {
+        float _pt = pow( clamp( samplePatchMaskAtLod( vGndXZ * uPatchScale, _patchLod ), 0.0, 1.0 ), uPatchBias );
+        _grassTint = mix( uGrassBottom, mix( uPatchLush, uPatchDry, _pt ), uPatchStrength );
+      }
 
       vec3 _gndCol = mix( diffuse, _grassTint * uBrightness, uTintFloor );
       _gndCol = mix( _gndCol, uDirtColor * uBrightness, _dirt );
 
-      float _var   = samplePatchMask( vGndXZ * uGndVarScale )   - 0.5;
-      float _grain = samplePatchMask( vGndXZ * uGndGrainScale ) - 0.5;
-      vec3  _varCol = uGndVarColor * uBrightness;
-      _gndCol += ( _varCol - _gndCol ) * _var   * uGndVarStrength   * _dirt;
-      _gndCol += ( _varCol - _gndCol ) * _grain * uGndGrainStrength * _dirt;
+      float _varLod = maskLod( vGndXZ, uGndVarScale );
+      float _grainLod = maskLod( vGndXZ, uGndGrainScale );
+      if ( _dirt > 0.001 ) {
+        float _var   = samplePatchMaskAtLod( vGndXZ * uGndVarScale, _varLod )   - 0.5;
+        float _grain = samplePatchMaskAtLod( vGndXZ * uGndGrainScale, _grainLod ) - 0.5;
+        vec3  _varCol = uGndVarColor * uBrightness;
+        _gndCol += ( _varCol - _gndCol ) * _var   * uGndVarStrength   * _dirt;
+        _gndCol += ( _varCol - _gndCol ) * _grain * uGndGrainStrength * _dirt;
+      }
       _gndCol = max( _gndCol, vec3( 0.0 ) );
 
       vec4 diffuseColor = vec4( _gndCol, opacity );`,

@@ -97,7 +97,7 @@ export async function mountOceanScreen(
     modeHint.textContent =
       cameraMode === 'third-person'
         ? 'WASD caminar · Espacio saltar · Arrastra para mirar · O cambia la vista'
-        : 'WASD caminar · Espacio saltar · O cambia la vista';
+        : 'Clic para mirar · WASD caminar · Espacio saltar · O cambia la vista';
 
     for (const button of modeButtons) {
       const selected = button.dataset.cameraMode === cameraMode;
@@ -109,6 +109,7 @@ export async function mountOceanScreen(
 
   const openDialog = () => {
     if (!dialog.classList.contains('hidden')) return;
+    terrainRenderer.setPaused(true);
     previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.classList.remove('hidden');
     modeButtons.find((button) => button.dataset.cameraMode === cameraMode)?.focus();
@@ -116,6 +117,7 @@ export async function mountOceanScreen(
 
   const closeDialog = () => {
     dialog.classList.add('hidden');
+    terrainRenderer.setPaused(false);
     previousFocus?.focus();
     previousFocus = null;
   };

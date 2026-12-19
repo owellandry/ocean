@@ -87,6 +87,59 @@ pub fn fbm2d(x: f32, y: f32, octaves: u32, lacunarity: f32, gain: f32, seed: u32
     value / max_value
 }
 
+/// FBM that repeats exactly at a fixed world-space period.
+///
+/// The terrain mask repeats every 500 world units. Power-of-two octave
+/// frequencies keep each lattice period integral and remove seams at the
+/// repeated texture boundary.
+fn fbm2d_periodic(x: f32, y: f32, period_x: i32, period_y: i32, octaves: u32, seed: u32) -> f32 {
+    let mut value = 0.0;
+    let mut amplitude = 0.5;
+    let mut frequency = 1.0;
+    let mut max_value = 0.0;
+    let mut current_seed = seed;
+
+    for _ in 0..octaves {
+        let octave_period_x = (period_x as f32 * frequency).round() as i32;
+        let octave_period_y = (period_y as f32 * frequency).round() as i32;
+        value += amplitude
+            * periodic_noise2d(
+                x * frequency,
+                y * frequency,
+                octave_period_x.max(1),
+                octave_period_y.max(1),
+                current_seed,
+            );
+        max_value += amplitude;
+        frequency *= 2.0;
+        amplitude *= 0.5;
+        current_seed = current_seed.wrapping_mul(0x93e1);
+    }
+
+    value / max_value
+}
+
+fn periodic_noise2d(x: f32, y: f32, period_x: i32, period_y: i32, seed: u32) -> f32 {
+    let xi = x.floor() as i32;
+    let yi = y.floor() as i32;
+    let xf = x - xi as f32;
+    let yf = y - yi as f32;
+    let u = xf * xf * (3.0 - 2.0 * xf);
+    let v = yf * yf * (3.0 - 2.0 * yf);
+    let x0 = xi.rem_euclid(period_x);
+    let x1 = (xi + 1).rem_euclid(period_x);
+    let y0 = yi.rem_euclid(period_y);
+    let y1 = (yi + 1).rem_euclid(period_y);
+
+    let n00 = hash2d(x0, y0, seed);
+    let n10 = hash2d(x1, y0, seed);
+    let n01 = hash2d(x0, y1, seed);
+    let n11 = hash2d(x1, y1, seed);
+    let nx0 = n00 * (1.0 - u) + n10 * u;
+    let nx1 = n01 * (1.0 - u) + n11 * u;
+    nx0 * (1.0 - v) + nx1 * v
+}
+
 /// Generate a dirt mask value for a world position.
 pub fn dirt_mask(
     world_x: f32,
@@ -99,8 +152,15 @@ pub fn dirt_mask(
     let p_x = world_x * scale;
     let p_z = world_z * scale;
 
-    // FBM with 4 octaves for natural-looking dirt patches.
-    let n = fbm2d(p_x, p_z, 4, 2.03, 0.5, seed);
+    // 500-unit period keeps the repeating mask seamless.
+    let n = fbm2d_periodic(
+        p_x,
+        p_z,
+        (500.0 * scale).round() as i32,
+        (500.0 * scale).round() as i32,
+        4,
+        seed,
+    );
 
     let threshold = 1.0 - coverage;
     let t = (n - (threshold - softness)) / (2.0 * softness);
@@ -109,12 +169,13 @@ pub fn dirt_mask(
 
 /// Generate a patch variation value for grass coloring.
 pub fn patch_value(world_x: f32, world_z: f32, scale: f32, seed: u32) -> f32 {
-    fbm2d(
+    let period = (500.0 * scale).round() as i32;
+    fbm2d_periodic(
         world_x * scale,
         world_z * scale,
+        period,
+        period,
         4,
-        2.03,
-        0.5,
         seed.wrapping_add(0x1234),
     )
 }
@@ -145,5 +206,16 @@ mod tests {
         let a = rng.next();
         let b = rng.next();
         assert!((a - b).abs() > 0.01);
+    }
+
+    #[test]
+    fn baked_mask_noise_repeats_at_the_world_boundary() {
+        let seed = 12345;
+        let dirt_a = dirt_mask(-250.0, 17.25, 0.4, 0.08, 0.06, seed);
+        let dirt_b = dirt_mask(250.0, 17.25, 0.4, 0.08, 0.06, seed);
+        let patch_a = patch_value(-250.0, 17.25, 0.15, seed);
+        let patch_b = patch_value(250.0, 17.25, 0.15, seed);
+        assert!((dirt_a - dirt_b).abs() < 1e-6);
+        assert!((patch_a - patch_b).abs() < 1e-6);
     }
 }

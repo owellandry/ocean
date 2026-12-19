@@ -31,6 +31,8 @@ export interface BladeUniforms {
   uShadowSamples: THREE.IUniform<number>;
   uShadowSampleY: THREE.IUniform<number>;
   uShadowRadius: THREE.IUniform<number>;
+  uCharXZ: THREE.IUniform<THREE.Vector2>;
+  uShadowReach: THREE.IUniform<number>;
   uDirtColor: THREE.IUniform<THREE.Color>;
   uDirtScale: THREE.IUniform<number>;
   uDirtCoverage: THREE.IUniform<number>;
@@ -94,11 +96,12 @@ export function makeBladeGeometry(segments = 3): THREE.BufferGeometry {
   return geo;
 }
 
-export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
+export function makeBladeMaterial(u: BladeUniforms, widthMul = 1): THREE.MeshLambertMaterial {
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
 
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, u);
+    shader.uniforms.uWidthMul = { value: widthMul };
 
     // ── Vertex ───────────────────────────────────────────────────────────────
     shader.vertexShader = shader.vertexShader.replace(
@@ -106,6 +109,7 @@ export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
       `#include <common>
       #define MAX_ROCKS ${MAX_ROCKS}
       #define MAX_SHADOW_TAPS ${MAX_SHADOW_TAPS}
+      #define ROCKS_ENABLED 0
       ${GROUND_MASK_UNIFORMS}
       ${GROUND_MASK_GLSL}
       ${GRASS_BLADE_UNIFORMS}`,
@@ -132,6 +136,7 @@ export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
       varying vec3  vBladeN;
       varying float vDirt;
       varying float vPatch;
+      varying float vRand;
       uniform vec3  uGrassBottom;
       uniform vec3  uGrassTop;
       uniform float uBrightness;
@@ -141,6 +146,8 @@ export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
       uniform vec3  uPatchLush;
       uniform vec3  uPatchDry;
       uniform float uPatchStrength;
+      uniform vec2  uCharXZ;
+      uniform float uShadowReach;
       uniform float uPatchBias;
       uniform int   uShadowSamples;
       uniform float uShadowStrength;
@@ -167,8 +174,11 @@ export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
       _gT = pow( _gT, uGradPower );
       vec3 _bladeCol = mix( uGrassBottom, uGrassTop, _gT );
 
-      float _pt = pow( clamp( vPatch, 0.0, 1.0 ), uPatchBias );
-      _bladeCol = mix( _bladeCol, mix( uPatchLush, uPatchDry, _pt ), uPatchStrength );
+      if ( uPatchStrength > 0.001 ) {
+        float _pt = pow( clamp( vPatch, 0.0, 1.0 ), uPatchBias );
+        _bladeCol = mix( _bladeCol, mix( uPatchLush, uPatchDry, _pt ), uPatchStrength );
+      }
+      _bladeCol *= 1.0 + ( vRand - 0.5 ) * 0.18;
 
       vec4 diffuseColor = vec4( _bladeCol * uBrightness, opacity );`,
     );
@@ -180,27 +190,30 @@ export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
       {
         float _shadow = 1.0;
         #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-          DirectionalLightShadow _dls = directionalLightShadows[ 0 ];
-          float _sSum = 0.0;
-          int   _sN   = 0;
-          for ( int _k = 0; _k < MAX_SHADOW_TAPS; _k++ ) {
-            if ( _k >= uShadowSamples ) break;
-            _sSum += getShadow(
-              directionalShadowMap[ 0 ],
-              _dls.shadowMapSize,
-              _dls.shadowIntensity,
-              _dls.shadowBias,
-              _dls.shadowRadius,
-              vGrassShCoord[ _k ]
-            );
-            _sN++;
+          vec2 _dc = vWorldPos.xz - uCharXZ;
+          if ( dot( _dc, _dc ) < uShadowReach * uShadowReach ) {
+            DirectionalLightShadow _dls = directionalLightShadows[ 0 ];
+            float _sSum = 0.0;
+            int   _sN   = 0;
+            for ( int _k = 0; _k < MAX_SHADOW_TAPS; _k++ ) {
+              if ( _k >= uShadowSamples ) break;
+              _sSum += getShadow(
+                directionalShadowMap[ 0 ],
+                _dls.shadowMapSize,
+                _dls.shadowIntensity,
+                _dls.shadowBias,
+                _dls.shadowRadius,
+                vGrassShCoord[ _k ]
+              );
+              _sN++;
+            }
+            _shadow = _sSum / float( max( _sN, 1 ) );
           }
-          _shadow = _sSum / float( max( _sN, 1 ) );
         #endif
 
         gl_FragColor.rgb *= ( 1.0 - uShadowStrength * ( 1.0 - _shadow ) );
 
-        vec3  _L    = normalize( uSunDir );
+        vec3  _L    = uSunDir;
         vec3  _V    = normalize( cameraPosition - vWorldPos );
         float _back = pow( max( dot( _V, -_L ), 0.0 ), uTransPower );
         float _thin = mix( 1.0, vBH, uTransTip );
@@ -214,6 +227,8 @@ export function makeBladeMaterial(u: BladeUniforms): THREE.MeshLambertMaterial {
       }`,
     );
   };
+
+  mat.customProgramCacheKey = () => 'blade';
 
   return mat;
 }

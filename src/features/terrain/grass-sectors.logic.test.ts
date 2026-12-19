@@ -8,9 +8,12 @@ import {
   grassSectorKey,
   grassSpacing,
   hexCenter,
+  lodTierFor,
   parseGrassSectorBuffer,
   planGrassStreaming,
+  ringDistance,
   sampleCell,
+  shuffleGrassMatrices,
   type GrassSectorRequest,
 } from './grass-sectors.logic';
 
@@ -132,4 +135,32 @@ test('el buffer little-endian recupera q, r y la matriz', () => {
   expect(sectors[0]?.r).toBe(-2);
   expect(sectors[0]?.matrices[0]).toBeCloseTo(0.5);
   expect(sectors[0]?.matrices.length).toBe(16);
+});
+
+test('la distancia hexagonal es simétrica y mide los anillos axiales', () => {
+  const origin = { q: 0, r: 0 };
+  const cell = { q: -2, r: 3 };
+  expect(ringDistance(origin, cell)).toBe(3);
+  expect(ringDistance(cell, origin)).toBe(3);
+  expect(ringDistance(origin, { q: 2, r: -2 })).toBe(2);
+});
+
+test('tres anillos cubren los 37 sectores alrededor del spawn', () => {
+  expect(activeGrassCells(0, 0, 50, 3, 500)).toHaveLength(37);
+});
+
+test('el LOD selecciona el nivel de los anillos configurados', () => {
+  expect([0, 1, 2, 3].map(lodTierFor)).toEqual([0, 1, 2, 3]);
+});
+
+test('la mezcla de briznas es determinista y conserva todas las matrices', () => {
+  const original = Float32Array.from({ length: 16 * 12 }, (_, index) => index);
+  const first = original.slice();
+  const second = original.slice();
+
+  shuffleGrassMatrices(first, 0x12345678);
+  shuffleGrassMatrices(second, 0x12345678);
+
+  expect(first).toEqual(second);
+  expect([...first].sort((a, b) => a - b)).toEqual([...original].sort((a, b) => a - b));
 });

@@ -3,7 +3,7 @@ use tauri::State;
 use tauri::ipc::Response;
 
 use crate::adapters::{RustTerrainGenerator, SystemClock};
-use crate::application::ports::{TerrainData, TerrainParams};
+use crate::application::ports::TerrainParams;
 use crate::application::use_cases;
 use crate::domain::{GrassSectorParams, pack_grass_sectors};
 
@@ -27,30 +27,16 @@ pub fn get_time(clock: State<'_, SystemClock>) -> Result<TimePayload, String> {
     })
 }
 
-#[tauri::command]
-pub fn generate_terrain(
-    generator: State<'_, RustTerrainGenerator>,
-    size: f32,
-    grass_count: usize,
-    grass_min_width: f32,
-    grass_max_width: f32,
-    grass_min_height: f32,
-    grass_max_height: f32,
-    seed: u32,
-) -> TerrainData {
-    let params = TerrainParams {
-        size,
-        grass_count,
-        grass_min_width,
-        grass_max_width,
-        grass_min_height,
-        grass_max_height,
-        seed,
-    };
-    use_cases::generate_terrain::execute(&*generator, params)
+#[tauri::command(async)]
+pub fn generate_terrain(generator: State<'_, RustTerrainGenerator>, seed: u32) -> Response {
+    let data = use_cases::generate_terrain::execute(&*generator, TerrainParams { seed });
+    let mut bytes = Vec::with_capacity(data.dirt_mask.len() + data.patch_mask.len());
+    bytes.extend(data.dirt_mask);
+    bytes.extend(data.patch_mask);
+    Response::new(bytes)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn generate_grass_sectors(
     generator: State<'_, RustTerrainGenerator>,
     map_size: f32,

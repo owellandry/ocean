@@ -13,14 +13,22 @@ export const GROUND_MASK_GLSL = /* glsl */ `
   // This is the key optimization: GPU samples a 256x256 texture instead of
   // running 4 octaves of noise for every pixel.
   
-  float sampleDirtMask(vec2 worldXZ) {
+  float sampleDirtMaskAtLod(vec2 worldXZ, float lod) {
     vec2 uv = (worldXZ + 250.0) / 500.0;
-    return texture2D(uDirtMask, uv).r;
+    return textureLod(uDirtMask, uv, lod).r;
+  }
+
+  float sampleDirtMask(vec2 worldXZ) {
+    return sampleDirtMaskAtLod(worldXZ, 0.0);
   }
   
-  float samplePatchMask(vec2 worldXZ) {
+  float samplePatchMaskAtLod(vec2 worldXZ, float lod) {
     vec2 uv = (worldXZ + 250.0) / 500.0;
-    return texture2D(uPatchMask, uv).r;
+    return textureLod(uPatchMask, uv, lod).r;
+  }
+
+  float samplePatchMask(vec2 worldXZ) {
+    return samplePatchMaskAtLod(worldXZ, 0.0);
   }
 
   // Legacy functions kept for compatibility with existing shader code.

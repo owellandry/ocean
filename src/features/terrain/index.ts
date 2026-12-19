@@ -1,15 +1,19 @@
-export { TERRAIN_CONFIG, TERRAIN_SCALE } from './terrain.shared';
+export { GRASS_LOD, TERRAIN_CONFIG, TERRAIN_SCALE } from './terrain.shared';
 export type { TerrainCameraMode, TerrainRendererPort } from './terrain.shared';
 export {
   activeGrassCells,
+  cellSeed,
   generateGrassSector,
   generateGrassSectors,
   grassCellAt,
   grassSectorKey,
   grassSpacing,
   hexCenter,
+  lodTierFor,
   parseGrassSectorBuffer,
   planGrassStreaming,
+  ringDistance,
+  shuffleGrassMatrices,
 } from './grass-sectors.logic';
 export type { GrassCell, GrassSector, GrassSectorRequest } from './grass-sectors.logic';
 export {

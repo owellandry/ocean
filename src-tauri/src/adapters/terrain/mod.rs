@@ -36,14 +36,14 @@ impl RustTerrainGenerator {
 
     /// Bake a noise texture to avoid per-fragment FBM computation.
     fn bake_noise_mask(&self, seed: u32, mask_type: MaskType) -> Vec<u8> {
-        let mut data = vec![0u8; MASK_SIZE * MASK_SIZE * 4];
+        let mut data = vec![0u8; MASK_SIZE * MASK_SIZE];
 
         let world_to_tex = 500.0 / MASK_SIZE as f32; // Map 500-unit terrain to 256 texels.
 
         for y in 0..MASK_SIZE {
             for x in 0..MASK_SIZE {
-                let world_x = x as f32 * world_to_tex - 250.0;
-                let world_z = y as f32 * world_to_tex - 250.0;
+                let world_x = (x as f32 + 0.5) * world_to_tex - 250.0;
+                let world_z = (y as f32 + 0.5) * world_to_tex - 250.0;
 
                 let value = match mask_type {
                     MaskType::Dirt => dirt_mask(
@@ -57,13 +57,7 @@ impl RustTerrainGenerator {
                     MaskType::Patch => patch_value(world_x, world_z, self.patch_scale, seed),
                 };
 
-                // Store as single-channel luminance (replicate to RGB for sampling).
-                let idx = (y * MASK_SIZE + x) * 4;
-                let byte = (value * 255.0) as u8;
-                data[idx] = byte;
-                data[idx + 1] = byte;
-                data[idx + 2] = byte;
-                data[idx + 3] = 255;
+                data[y * MASK_SIZE + x] = (value * 255.0) as u8;
             }
         }
 
@@ -84,8 +78,6 @@ impl TerrainGenerator for RustTerrainGenerator {
         let patch_mask = self.bake_noise_mask(params.seed, MaskType::Patch);
 
         TerrainData {
-            grass_instances: Vec::new(),
-            instance_count: 0,
             dirt_mask,
             patch_mask,
         }
@@ -106,36 +98,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generate_leaves_grass_instances_empty() {
+    fn generates_single_channel_masks() {
         let generator = RustTerrainGenerator::new();
-        let params = TerrainParams {
-            size: 100.0,
-            grass_count: 100,
-            grass_min_width: 0.1,
-            grass_max_width: 0.2,
-            grass_min_height: 0.5,
-            grass_max_height: 1.0,
-            seed: 42,
-        };
+        let params = TerrainParams { seed: 42 };
         let data = generator.generate(params);
-        assert_eq!(data.instance_count, 0);
-        assert!(data.grass_instances.is_empty());
+        assert_eq!(data.dirt_mask.len(), MASK_SIZE * MASK_SIZE);
+        assert_eq!(data.patch_mask.len(), MASK_SIZE * MASK_SIZE);
     }
 
     #[test]
     fn bakes_masks() {
         let generator = RustTerrainGenerator::new();
-        let params = TerrainParams {
-            size: 500.0,
-            grass_count: 10,
-            grass_min_width: 0.1,
-            grass_max_width: 0.2,
-            grass_min_height: 0.5,
-            grass_max_height: 1.0,
-            seed: 42,
-        };
+        let params = TerrainParams { seed: 42 };
         let data = generator.generate(params);
-        assert_eq!(data.dirt_mask.len(), MASK_SIZE * MASK_SIZE * 4);
-        assert_eq!(data.patch_mask.len(), MASK_SIZE * MASK_SIZE * 4);
+        assert_eq!(data.dirt_mask.len(), MASK_SIZE * MASK_SIZE);
+        assert_eq!(data.patch_mask.len(), MASK_SIZE * MASK_SIZE);
     }
 }

@@ -1,5 +1,7 @@
 /** Pointy-top grass sectors on XZ. Distances are world units. The side is the circumradius. */
 
+import { GRASS_LOD } from './terrain.shared';
+
 const scratch = new Float32Array(1);
 
 /** Round to f32 the way Rust `as f32` and f32 arithmetic do. */
@@ -41,6 +43,36 @@ export interface CellSample {
 export interface GrassCell {
   q: number;
   r: number;
+}
+
+export function ringDistance(a: GrassCell, b: GrassCell): number {
+  const dq = a.q - b.q;
+  const dr = a.r - b.r;
+  return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
+}
+
+export function lodTierFor(ring: number): number {
+  const tier = GRASS_LOD.findIndex((entry) => ring <= entry.maxRing);
+  return tier < 0 ? GRASS_LOD.length - 1 : tier;
+}
+
+/** Deterministically permute whole instance matrices so LOD count cuts stay spatially even. */
+export function shuffleGrassMatrices(matrices: Float32Array, seed: number): void {
+  if (matrices.length % 16 !== 0) {
+    throw new RangeError('El buffer de matrices del pasto debe contener filas de 16 valores.');
+  }
+
+  const count = matrices.length / 16;
+  const temp = new Float32Array(16);
+  let state = seed >>> 0;
+  for (let index = count - 1; index > 0; index -= 1) {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    const other = Math.floor((state / 4_294_967_296) * (index + 1));
+    if (other === index) continue;
+    temp.set(matrices.subarray(index * 16, index * 16 + 16));
+    matrices.copyWithin(index * 16, other * 16, other * 16 + 16);
+    matrices.set(temp, other * 16);
+  }
 }
 
 export function grassSpacing(mapSize: number, grassCount: number): number {
@@ -256,7 +288,9 @@ function bladesInHex(cell: GrassCell, params: GrassSectorRequest, half: number):
   const reachZ = f32(params.hexSide);
   const [colMin, colMax] = latticeRange(center.x, reachX, half, params.spacing);
   const [rowMin, rowMax] = latticeRange(center.z, reachZ, half, params.spacing);
-  const rows: number[] = [];
+  const hexArea = (3 * Math.sqrt(3) * params.hexSide * params.hexSide) / 2;
+  let rows = new Float32Array(Math.max(1, Math.ceil((hexArea / (params.spacing * params.spacing)) * 1.1)) * 16);
+  let used = 0;
 
   for (let row = rowMin; row <= rowMax; row += 1) {
     for (let col = colMin; col <= colMax; col += 1) {
@@ -264,11 +298,17 @@ function bladesInHex(cell: GrassCell, params: GrassSectorRequest, half: number):
       if (!insideSquare(sample.x, sample.z, half)) continue;
       const owner = axialRound(worldToAxial(sample.x, sample.z, params.hexSide));
       if (!sameCell(owner, cell)) continue;
-      rows.push(...bladeMatrix(sample));
+      if (used + 16 > rows.length) {
+        const grown = new Float32Array(Math.max(rows.length * 2, used + 16));
+        grown.set(rows);
+        rows = grown;
+      }
+      writeBladeMatrix(rows, used, sample);
+      used += 16;
     }
   }
 
-  return Float32Array.from(rows);
+  return rows.slice(0, used);
 }
 
 function latticeRange(center: number, reach: number, half: number, spacing: number): [number, number] {
@@ -279,28 +319,26 @@ function latticeRange(center: number, reach: number, half: number, spacing: numb
   return [minIndex, maxIndex];
 }
 
-function bladeMatrix(sample: CellSample): number[] {
+function writeBladeMatrix(destination: Float32Array, offset: number, sample: CellSample): void {
   const sine = Math.sin(sample.angle);
   const cosine = Math.cos(sample.angle);
   const width = sample.width;
-  return [
-    f32(cosine * width),
-    0,
-    f32(-sine * width),
-    0,
-    0,
-    sample.height,
-    0,
-    0,
-    f32(sine * width),
-    0,
-    f32(cosine * width),
-    0,
-    sample.x,
-    0,
-    sample.z,
-    1,
-  ];
+  destination[offset + 0] = f32(cosine * width);
+  destination[offset + 1] = 0;
+  destination[offset + 2] = f32(-sine * width);
+  destination[offset + 3] = 0;
+  destination[offset + 4] = 0;
+  destination[offset + 5] = sample.height;
+  destination[offset + 6] = 0;
+  destination[offset + 7] = 0;
+  destination[offset + 8] = f32(sine * width);
+  destination[offset + 9] = 0;
+  destination[offset + 10] = f32(cosine * width);
+  destination[offset + 11] = 0;
+  destination[offset + 12] = sample.x;
+  destination[offset + 13] = 0;
+  destination[offset + 14] = sample.z;
+  destination[offset + 15] = 1;
 }
 
 function insideSquare(x: number, z: number, half: number): boolean {

@@ -1,24 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { GrassSectorRequest } from '@/features/terrain';
 
-export interface GrassInstance {
-  matrix: number[];
-}
-
 export interface TerrainData {
-  grass_instances: GrassInstance[];
-  instance_count: number;
-  dirt_mask: number[];
-  patch_mask: number[];
+  dirtMask: Uint8Array;
+  patchMask: Uint8Array;
 }
 
 export interface TerrainParams {
-  size: number;
-  grassCount: number;
-  grassMinWidth: number;
-  grassMaxWidth: number;
-  grassMinHeight: number;
-  grassMaxHeight: number;
   seed: number;
 }
 
@@ -49,13 +37,16 @@ export async function generateGrassSectors(params: GrassSectorRequest): Promise<
 }
 
 export async function generateTerrain(params: TerrainParams): Promise<TerrainData> {
-  return invoke<TerrainData>('generate_terrain', {
-    size: params.size,
-    grassCount: params.grassCount,
-    grassMinWidth: params.grassMinWidth,
-    grassMaxWidth: params.grassMaxWidth,
-    grassMinHeight: params.grassMinHeight,
-    grassMaxHeight: params.grassMaxHeight,
-    seed: params.seed,
-  });
+  const response = await invoke<ArrayBuffer | Uint8Array>('generate_terrain', { seed: params.seed });
+  const bytes = response instanceof ArrayBuffer
+    ? new Uint8Array(response)
+    : new Uint8Array(response.buffer, response.byteOffset, response.byteLength);
+  const maskLength = 256 * 256;
+  if (bytes.length !== maskLength * 2) {
+    throw new Error('La respuesta binaria de las máscaras tiene un tamaño incorrecto.');
+  }
+  return {
+    dirtMask: bytes.slice(0, maskLength),
+    patchMask: bytes.slice(maskLength),
+  };
 }
