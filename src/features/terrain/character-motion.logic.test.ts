@@ -1,0 +1,109 @@
+import { expect, test } from 'bun:test';
+import * as THREE from 'three';
+import {
+  cameraPlanarBasis,
+  stepCharacter,
+  wishFromAxes,
+  type CharacterMotion,
+  type MotionTuning,
+} from './character-motion.logic';
+
+const tuning: MotionTuning = {
+  walkSpeed: 36,
+  gravity: 98.1,
+  jumpSpeed: 46,
+  groundY: 9,
+  minX: -247,
+  maxX: 247,
+  minZ: -247,
+  maxZ: 247,
+};
+
+function resting(): CharacterMotion {
+  return { x: 0, y: tuning.groundY, z: 0, velocityY: 0, grounded: true, yaw: 0 };
+}
+
+/** Camera sitting on +Z, looking at the origin: planar forward is −Z, right is +X. */
+function cameraBehindPlayer(): THREE.PerspectiveCamera {
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 900);
+  camera.position.set(0, 25, 50);
+  camera.lookAt(0, 9, 0);
+  camera.updateMatrixWorld(true);
+  return camera;
+}
+
+function basisOf(camera: THREE.Camera) {
+  const forward = new THREE.Vector3();
+  camera.getWorldDirection(forward);
+  return cameraPlanarBasis(forward.x, forward.y, forward.z);
+}
+
+test('la derecha de la cámara es forward × up', () => {
+  const basis = basisOf(cameraBehindPlayer());
+  const forward = new THREE.Vector3(basis.forwardX, 0, basis.forwardZ);
+  const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
+
+  expect(basis.forwardZ).toBeLessThan(-0.9);
+  expect(Math.abs(basis.forwardX)).toBeLessThan(0.05);
+  expect(right.x).toBeCloseTo(basis.rightX, 5);
+  expect(right.z).toBeCloseTo(basis.rightZ, 5);
+  expect(basis.rightX).toBeGreaterThan(0.9);
+});
+
+test('WASD respecto a una cámara detrás del personaje', () => {
+  const basis = basisOf(cameraBehindPlayer());
+  const cases = [
+    { forward: 1, strafe: 0, axis: 'z' as const, sign: -1 },
+    { forward: -1, strafe: 0, axis: 'z' as const, sign: 1 },
+    { forward: 0, strafe: 1, axis: 'x' as const, sign: 1 },
+    { forward: 0, strafe: -1, axis: 'x' as const, sign: -1 },
+  ];
+
+  for (const sample of cases) {
+    let state = resting();
+    const wish = wishFromAxes(basis, sample.forward, sample.strafe);
+    for (let frame = 0; frame < 30; frame += 1) {
+      state = stepCharacter(state, { wishX: wish.x, wishZ: wish.z, jump: false, dt: 1 / 60 }, tuning);
+    }
+
+    const moved = new THREE.Vector3(state.x, 0, state.z);
+    expect(moved.length()).toBeGreaterThan(1);
+    const along = sample.axis === 'x' ? state.x : state.z;
+    expect(Math.sign(along)).toBe(sample.sign);
+
+    const body = new THREE.Object3D();
+    body.rotation.y = state.yaw;
+    body.updateMatrixWorld(true);
+    const facing = new THREE.Vector3(0, 0, -1).applyQuaternion(body.quaternion);
+    expect(facing.dot(moved.normalize())).toBeGreaterThan(0.9);
+  }
+});
+
+test('el salto despega y vuelve al suelo', () => {
+  let state = resting();
+  state = stepCharacter(state, { wishX: 0, wishZ: 0, jump: true, dt: 1 / 60 }, tuning);
+  expect(state.grounded).toBe(false);
+  expect(state.y).toBeGreaterThan(tuning.groundY);
+
+  const airborne = state.y;
+  const rising = state.velocityY;
+  state = stepCharacter(state, { wishX: 0, wishZ: 0, jump: true, dt: 1 / 60 }, tuning);
+  expect(state.velocityY).toBeLessThan(rising);
+
+  for (let frame = 0; frame < 180; frame += 1) {
+    state = stepCharacter(state, { wishX: 0, wishZ: 0, jump: false, dt: 1 / 60 }, tuning);
+  }
+  expect(state.grounded).toBe(true);
+  expect(state.y).toBe(tuning.groundY);
+  expect(state.velocityY).toBe(0);
+  expect(airborne).toBeGreaterThan(tuning.groundY);
+});
+
+test('el personaje no sale del prado', () => {
+  let state = resting();
+  state.x = tuning.maxX;
+  const basis = cameraPlanarBasis(0, 0, -1);
+  const wish = wishFromAxes(basis, 0, 1);
+  state = stepCharacter(state, { wishX: wish.x, wishZ: wish.z, jump: false, dt: 1 / 60 }, tuning);
+  expect(state.x).toBe(tuning.maxX);
+});

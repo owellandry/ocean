@@ -1,10 +1,15 @@
 import { expect, test } from 'bun:test';
 import {
+  activeGrassCells,
   cellSeed,
+  generateGrassSector,
   generateGrassSectors,
+  grassCellAt,
+  grassSectorKey,
   grassSpacing,
   hexCenter,
   parseGrassSectorBuffer,
+  planGrassStreaming,
   sampleCell,
   type GrassSectorRequest,
 } from './grass-sectors.logic';
@@ -85,6 +90,31 @@ test('dos sectores vecinos no comparten briznas', () => {
       owned.add(key);
     }
   }
+});
+
+test('el vecindario sigue la celda del jugador y no rehace el pasto que se queda', () => {
+  const side = 50;
+  const atSpawn = activeGrassCells(0, 0, side, 2, 500);
+  expect(atSpawn).toHaveLength(19);
+  expect(grassCellAt(10, 0, side)).toEqual({ q: 0, r: 0 });
+  expect(activeGrassCells(10, 0, side, 2, 500).map(grassSectorKey)).toEqual(atSpawn.map(grassSectorKey));
+
+  const next = hexCenter(1, 0, side);
+  expect(grassCellAt(next.x, next.z, side)).toEqual({ q: 1, r: 0 });
+  const followed = activeGrassCells(next.x, next.z, side, 2, 500);
+  expect(followed).toHaveLength(19);
+  const plan = planGrassStreaming(atSpawn, followed);
+  expect(plan.load.length).toBeGreaterThan(0);
+  expect(plan.drop.length).toBeGreaterThan(0);
+  expect(plan.drop.some((cell) => cell.q === -2 && cell.r === 0)).toBe(true);
+  expect(plan.load.some((cell) => cell.q === 3 && cell.r === 0)).toBe(true);
+  expect(plan.load.some((cell) => cell.q === 0 && cell.r === 0)).toBe(false);
+  expect(plan.drop.some((cell) => cell.q === 0 && cell.r === 0)).toBe(false);
+
+  const params = meadow(0, 0);
+  const again = generateGrassSector(params, 0, 0);
+  const original = generateGrassSectors(params).find((sector) => sector.q === 0 && sector.r === 0);
+  expect(again?.matrices).toEqual(original?.matrices);
 });
 
 test('el buffer little-endian recupera q, r y la matriz', () => {

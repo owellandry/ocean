@@ -3,12 +3,23 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   TERRAIN_CONFIG,
   TERRAIN_SCALE,
+  activeGrassCells,
+  cameraPlanarBasis,
+  generateGrassSector,
   generateGrassSectors,
+  grassCellAt,
+  grassSectorKey,
   grassSpacing,
   hexCenter,
   parseGrassSectorBuffer,
+  planGrassStreaming,
+  stepCharacter,
+  wishFromAxes,
+  type CharacterMotion,
+  type GrassCell,
   type GrassSector,
   type GrassSectorRequest,
+  type MotionTuning,
   type TerrainCameraMode,
   type TerrainRendererPort,
 } from '@/features/terrain';
@@ -76,6 +87,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     controls.minDistance = characterHeight * 0.75;
     controls.maxDistance = 430;
     controls.maxPolarAngle = Math.PI * 0.49;
+    controls.enablePan = false;
     controls.update();
 
     // ── Shared uniforms (blades + ground read from the same bag) ─────────────
@@ -198,14 +210,43 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     // ── One instanced mesh per active hex, sharing blade geometry ───────────
     const bladeGeo = makeBladeGeometry(3);
     const bladeMat = makeBladeMaterial(u);
-    const grassMeshes = createGrassMeshes(
-      scene,
-      bladeGeo,
-      bladeMat,
-      sectors,
-      grassRequest.hexSide,
-      grassRequest.maxHeight,
-    );
+    const grassMeshes = new Map<string, THREE.InstancedMesh>();
+    let grassAnchor = grassCellAt(0, 0, grassRequest.hexSide);
+    const mountGrass = (sector: GrassSector) => {
+      const mesh = createGrassMesh(bladeGeo, bladeMat, sector, grassRequest.hexSide, grassRequest.maxHeight);
+      if (!mesh) return;
+      scene.add(mesh);
+      grassMeshes.set(grassSectorKey(sector), mesh);
+    };
+    for (const sector of sectors) mountGrass(sector);
+    console.info(`Pasto activo: ${grassMeshes.size} sectores`);
+
+    const syncGrass = (x: number, z: number) => {
+      const cell = grassCellAt(x, z, grassRequest.hexSide);
+      if (cell.q === grassAnchor.q && cell.r === grassAnchor.r) return;
+      grassAnchor = cell;
+
+      const wanted = activeGrassCells(x, z, grassRequest.hexSide, grassRequest.rings, grassRequest.mapSize);
+      const loaded: GrassCell[] = [];
+      for (const key of grassMeshes.keys()) {
+        const [q, r] = key.split(',');
+        loaded.push({ q: Number(q), r: Number(r) });
+      }
+      const plan = planGrassStreaming(loaded, wanted);
+      for (const drop of plan.drop) {
+        const key = grassSectorKey(drop);
+        const mesh = grassMeshes.get(key);
+        if (!mesh) continue;
+        scene.remove(mesh);
+        mesh.dispose();
+        grassMeshes.delete(key);
+      }
+      for (const enter of plan.load) {
+        const sector = generateGrassSector(grassRequest, enter.q, enter.r);
+        if (sector) mountGrass(sector);
+      }
+      console.info(`Pasto activo: ${grassMeshes.size} sectores`);
+    };
 
     const character = new THREE.Mesh(
       new THREE.CapsuleGeometry(characterRadius, characterHeight - characterRadius * 2, 5, 10),
@@ -214,28 +255,77 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     character.position.set(0, characterHeight / 2, 0);
     character.castShadow = true;
     character.receiveShadow = true;
+    const nose = new THREE.Mesh(
+      new THREE.SphereGeometry(characterRadius * 0.28, 10, 8),
+      new THREE.MeshLambertMaterial({ color: '#c46a2a' }),
+    );
+    // Local −Z is the front. The sphere sits on the face so the heading is visible.
+    nose.position.set(0, characterHeight * 0.16, -(characterRadius + 0.8));
+    nose.castShadow = true;
+    character.add(nose);
     scene.add(character);
+
+    const halfMap = TERRAIN_CONFIG.size / 2 - characterRadius;
+    const motionTuning: MotionTuning = {
+      walkSpeed: TERRAIN_SCALE.walkSpeedMeters * worldUnitsPerMeter,
+      gravity: TERRAIN_SCALE.gravityMeters * worldUnitsPerMeter,
+      jumpSpeed: TERRAIN_SCALE.jumpSpeedMeters * worldUnitsPerMeter,
+      groundY: characterHeight / 2,
+      minX: -halfMap,
+      maxX: halfMap,
+      minZ: -halfMap,
+      maxZ: halfMap,
+    };
+    let motion: CharacterMotion = {
+      x: 0,
+      y: characterHeight / 2,
+      z: 0,
+      velocityY: 0,
+      grounded: true,
+      yaw: 0,
+    };
+    const heldKeys = new Set<string>();
+    let jumpQueued = false;
+    const cameraForward = new THREE.Vector3();
+    const characterFacing = new THREE.Vector3();
+    const focus = new THREE.Vector3();
+
+    const feetY = () => character.position.y - characterHeight / 2;
+
+    const readFacing = () => {
+      character.updateMatrixWorld(true);
+      characterFacing.set(0, 0, -1).applyQuaternion(character.quaternion);
+      characterFacing.y = 0;
+      if (characterFacing.lengthSq() < 1e-8) characterFacing.set(0, 0, -1);
+      else characterFacing.normalize();
+      return characterFacing;
+    };
 
     let activeCameraMode: TerrainCameraMode = this.cameraMode;
     const applyCameraMode = (mode: TerrainCameraMode) => {
       activeCameraMode = mode;
+      const facing = readFacing();
 
       if (mode === 'first-person') {
-        const eyeHeight = characterHeight * 0.86;
         character.visible = false;
         controls.enabled = false;
-        camera.position.set(character.position.x, eyeHeight, character.position.z);
-        camera.lookAt(character.position.x, eyeHeight, character.position.z - 20);
+        camera.position.set(character.position.x, feetY() + characterHeight * 0.86, character.position.z);
+        camera.lookAt(
+          camera.position.x + facing.x,
+          camera.position.y,
+          camera.position.z + facing.z,
+        );
         return;
       }
 
       character.visible = true;
       controls.enabled = true;
-      controls.target.set(character.position.x, characterHeight * 0.48, character.position.z);
+      focus.set(character.position.x, feetY() + characterHeight * 0.48, character.position.z);
+      controls.target.copy(focus);
       camera.position.set(
-        character.position.x,
-        thirdPersonCameraHeight,
-        character.position.z + thirdPersonCameraDistance,
+        focus.x - facing.x * thirdPersonCameraDistance,
+        feetY() + thirdPersonCameraHeight,
+        focus.z - facing.z * thirdPersonCameraDistance,
       );
       controls.update();
     };
@@ -258,35 +348,108 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     resize();
 
     const startTime = performance.now();
+    let previousTime = startTime;
     let animationFrame = 0;
+
+    const isTyping = (event: KeyboardEvent) => {
+      const target = event.target;
+      return (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+      );
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTyping(event)) return;
+      if (event.code === 'Space') {
+        event.preventDefault();
+        jumpQueued = true;
+        return;
+      }
+      if (!MOVE_CODES.has(event.code)) return;
+      event.preventDefault();
+      heldKeys.add(event.code);
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      heldKeys.delete(event.code);
+    };
+
     const animate = (time: number) => {
       animationFrame = window.requestAnimationFrame(animate);
-      if (activeCameraMode === 'third-person') controls.update();
+      const dt = Math.min(Math.max((time - previousTime) / 1000, 0), 0.05);
+      previousTime = time;
 
-      const t = (time - startTime) / 1000;
-      updateWind(t);
+      camera.getWorldDirection(cameraForward);
+      const basis = cameraPlanarBasis(cameraForward.x, cameraForward.y, cameraForward.z);
+      const wish = wishFromAxes(
+        basis,
+        axis(heldKeys, 'KeyW', 'ArrowUp', 'KeyS', 'ArrowDown'),
+        axis(heldKeys, 'KeyD', 'ArrowRight', 'KeyA', 'ArrowLeft'),
+      );
+      const jump = jumpQueued;
+      jumpQueued = false;
+      motion = stepCharacter(motion, { wishX: wish.x, wishZ: wish.z, jump, dt }, motionTuning);
+      character.position.set(motion.x, motion.y, motion.z);
+      character.rotation.y = motion.yaw;
+      syncGrass(motion.x, motion.z);
 
+      if (activeCameraMode === 'first-person') {
+        camera.position.set(character.position.x, feetY() + characterHeight * 0.86, character.position.z);
+      } else {
+        const nextFocusY = feetY() + characterHeight * 0.48;
+        camera.position.x += character.position.x - focus.x;
+        camera.position.y += nextFocusY - focus.y;
+        camera.position.z += character.position.z - focus.z;
+        focus.set(character.position.x, nextFocusY, character.position.z);
+        controls.target.copy(focus);
+        controls.update();
+      }
+
+      updateWind((time - startTime) / 1000);
       renderer.render(scene, camera);
     };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
     animationFrame = window.requestAnimationFrame(animate);
 
     return () => {
       window.cancelAnimationFrame(animationFrame);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       resizeObserver.disconnect();
       controls.dispose();
       ground.geometry.dispose();
       ground.material.dispose();
-      for (const grassMesh of grassMeshes) grassMesh.dispose();
+      for (const grassMesh of grassMeshes.values()) grassMesh.dispose();
       bladeGeo.dispose();
       bladeMat.dispose();
       character.geometry.dispose();
-      character.material.dispose();
+      disposeMaterial(character.material);
+      nose.geometry.dispose();
+      disposeMaterial(nose.material);
       dirtTexture.dispose();
       patchTexture.dispose();
       renderer.dispose();
       if (this.applyCameraMode === applyCameraMode) this.applyCameraMode = null;
     };
   }
+}
+
+const MOVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
+function axis(keys: ReadonlySet<string>, positive: string, positiveAlias: string, negative: string, negativeAlias: string): number {
+  const forward = keys.has(positive) || keys.has(positiveAlias) ? 1 : 0;
+  const back = keys.has(negative) || keys.has(negativeAlias) ? 1 : 0;
+  return forward - back;
+}
+
+function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
+  if (Array.isArray(material)) {
+    for (const entry of material) entry.dispose();
+    return;
+  }
+  material.dispose();
 }
 
 function createGroundGeometry(): THREE.BufferGeometry {
@@ -328,40 +491,29 @@ function createGrassRequest(worldUnitsPerMeter: number): GrassSectorRequest {
   };
 }
 
-function createGrassMeshes(
-  scene: THREE.Scene,
+function createGrassMesh(
   bladeGeo: THREE.BufferGeometry,
   bladeMat: THREE.Material,
-  sectors: GrassSector[],
+  sector: GrassSector,
   hexSide: number,
   maxHeight: number,
-): THREE.InstancedMesh[] {
-  const meshes: THREE.InstancedMesh[] = [];
-  let total = 0;
+): THREE.InstancedMesh | null {
+  const count = sector.matrices.length / 16;
+  if (count === 0) return null;
 
-  for (const sector of sectors) {
-    const count = sector.matrices.length / 16;
-    if (count === 0) continue;
-
-    const mesh = new THREE.InstancedMesh(bladeGeo, bladeMat, count);
-    const destination = mesh.instanceMatrix.array;
-    if (!(destination instanceof Float32Array) || destination.length !== sector.matrices.length) {
-      throw new Error('No se pudo reservar el buffer de instancias del pasto.');
-    }
-    destination.set(sector.matrices);
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
-
-    // The shared blade geometry sits at the origin. Without a sphere on the
-    // mesh, frustum culling hides a sector as soon as the camera leaves (0, 0).
-    const center = hexCenter(sector.q, sector.r, hexSide);
-    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(center.x, 0, center.z), hexSide + maxHeight);
-    scene.add(mesh);
-    meshes.push(mesh);
-    total += count;
+  const mesh = new THREE.InstancedMesh(bladeGeo, bladeMat, count);
+  const destination = mesh.instanceMatrix.array;
+  if (!(destination instanceof Float32Array) || destination.length !== sector.matrices.length) {
+    throw new Error('No se pudo reservar el buffer de instancias del pasto.');
   }
+  destination.set(sector.matrices);
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
 
-  console.info(`Pasto activo: ${meshes.length} sectores, ${total} instancias`);
-  return meshes;
+  // The shared blade geometry sits at the origin. Without a sphere on the
+  // mesh, frustum culling hides a sector as soon as the camera leaves (0, 0).
+  const center = hexCenter(sector.q, sector.r, hexSide);
+  mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(center.x, 0, center.z), hexSide + maxHeight);
+  return mesh;
 }

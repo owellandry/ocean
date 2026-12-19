@@ -38,7 +38,7 @@ export interface CellSample {
   z: number;
 }
 
-interface Axial {
+export interface GrassCell {
   q: number;
   r: number;
 }
@@ -80,18 +80,61 @@ export function sampleCell(col: number, row: number, params: GrassSectorRequest)
   return { jitterX, jitterZ, angle, width, height, x, z };
 }
 
-export function generateGrassSectors(params: GrassSectorRequest): GrassSector[] {
-  const center = axialRound(worldToAxial(params.originX, params.originZ, params.hexSide));
+export function grassCellAt(x: number, z: number, side: number): GrassCell {
+  return axialRound(worldToAxial(x, z, side));
+}
+
+export function grassSectorKey(cell: GrassCell): string {
+  return `${cell.q},${cell.r}`;
+}
+
+/** Hexes around the player that still meet the map, including ones with no blades. */
+export function activeGrassCells(
+  originX: number,
+  originZ: number,
+  hexSide: number,
+  rings: number,
+  mapSize: number,
+): GrassCell[] {
+  const center = grassCellAt(originX, originZ, hexSide);
+  const half = f32(mapSize * 0.5);
+  return neighborhood(center, rings).filter((cell) => hexIntersectsSquare(cell, hexSide, half));
+}
+
+/** Sectors to upload and sectors whose GPU buffers can be released. */
+export function planGrassStreaming(
+  loaded: readonly GrassCell[],
+  wanted: readonly GrassCell[],
+): { load: GrassCell[]; drop: GrassCell[] } {
+  const loadedKeys = new Set(loaded.map(grassSectorKey));
+  const wantedKeys = new Set(wanted.map(grassSectorKey));
+  return {
+    load: wanted.filter((cell) => !loadedKeys.has(grassSectorKey(cell))),
+    drop: loaded.filter((cell) => !wantedKeys.has(grassSectorKey(cell))),
+  };
+}
+
+export function generateGrassSector(params: GrassSectorRequest, q: number, r: number): GrassSector | null {
+  const cell = { q, r };
   const half = f32(params.mapSize * 0.5);
+  if (!hexIntersectsSquare(cell, params.hexSide, half)) return null;
+  const matrices = bladesInHex(cell, params, half);
+  if (matrices.length === 0) return null;
+  return { q, r, matrices };
+}
+
+export function generateGrassSectors(params: GrassSectorRequest): GrassSector[] {
   const sectors: GrassSector[] = [];
-
-  for (const cell of neighborhood(center, params.rings)) {
-    if (!hexIntersectsSquare(cell, params.hexSide, half)) continue;
-    const matrices = bladesInHex(cell, params, half);
-    if (matrices.length === 0) continue;
-    sectors.push({ q: cell.q, r: cell.r, matrices });
+  for (const cell of activeGrassCells(
+    params.originX,
+    params.originZ,
+    params.hexSide,
+    params.rings,
+    params.mapSize,
+  )) {
+    const sector = generateGrassSector(params, cell.q, cell.r);
+    if (sector) sectors.push(sector);
   }
-
   return sectors;
 }
 
@@ -153,7 +196,7 @@ function worldToAxial(x: number, z: number, side: number): { q: number; r: numbe
   return { q, r };
 }
 
-function axialRound(frac: { q: number; r: number }): Axial {
+function axialRound(frac: { q: number; r: number }): GrassCell {
   const q = f32(frac.q);
   const r = f32(frac.r);
   const s = f32(-q - r);
@@ -175,8 +218,8 @@ function roundHalfAway(value: number): number {
   return Math.sign(rounded) * Math.round(Math.abs(rounded));
 }
 
-function neighborhood(center: Axial, rings: number): Axial[] {
-  const cells: Axial[] = [];
+function neighborhood(center: GrassCell, rings: number): GrassCell[] {
+  const cells: GrassCell[] = [];
   for (let dq = -rings; dq <= rings; dq += 1) {
     for (let dr = -rings; dr <= rings; dr += 1) {
       const ds = -dq - dr;
@@ -186,7 +229,7 @@ function neighborhood(center: Axial, rings: number): Axial[] {
   return cells;
 }
 
-function hexIntersectsSquare(cell: Axial, side: number, half: number): boolean {
+function hexIntersectsSquare(cell: GrassCell, side: number, half: number): boolean {
   const center = hexCenter(cell.q, cell.r, side);
   if (insideSquare(center.x, center.z, half)) return true;
 
@@ -206,7 +249,7 @@ function hexIntersectsSquare(cell: Axial, side: number, half: number): boolean {
   return false;
 }
 
-function bladesInHex(cell: Axial, params: GrassSectorRequest, half: number): Float32Array {
+function bladesInHex(cell: GrassCell, params: GrassSectorRequest, half: number): Float32Array {
   const center = hexCenter(cell.q, cell.r, params.hexSide);
   const sqrt3 = f32(Math.sqrt(3));
   const reachX = f32(f32(params.hexSide) * f32(sqrt3 * 0.5));
@@ -264,6 +307,6 @@ function insideSquare(x: number, z: number, half: number): boolean {
   return Math.abs(x) <= half && Math.abs(z) <= half;
 }
 
-function sameCell(a: Axial, b: Axial): boolean {
+function sameCell(a: GrassCell, b: GrassCell): boolean {
   return a.q === b.q && a.r === b.r;
 }

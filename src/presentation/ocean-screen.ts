@@ -22,7 +22,7 @@ export async function mountOceanScreen(
         data-mode-hint
         class="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full border border-white/40 bg-white/30 px-4 py-2 text-center text-xs text-emerald-950/80 shadow backdrop-blur-md sm:bottom-8"
       >
-        Arrastra para orbitar · Rueda para acercar · O para cambiar modo
+        WASD caminar · Espacio saltar · Arrastra para mirar · O cambia la vista
       </div>
 
       <div
@@ -49,7 +49,7 @@ export async function mountOceanScreen(
             >
               <span class="inline-flex h-9 w-12 items-center justify-center rounded-xl bg-emerald-900 text-sm font-bold text-white">1P</span>
               <span class="mt-3 block font-semibold text-emerald-950">Primera persona</span>
-              <span class="mt-1 block text-xs leading-5 text-emerald-950/65">Vista desde la altura del personaje.</span>
+              <span class="mt-1 block text-xs leading-5 text-emerald-950/65">Vista desde los ojos. WASD y espacio.</span>
             </button>
 
             <button
@@ -60,7 +60,7 @@ export async function mountOceanScreen(
             >
               <span class="inline-flex h-9 w-12 items-center justify-center rounded-xl bg-amber-600 text-sm font-bold text-white">3P</span>
               <span class="mt-3 block font-semibold text-emerald-950">Tercera persona</span>
-              <span class="mt-1 block text-xs leading-5 text-emerald-950/65">Cámara detrás del personaje; puedes orbitar.</span>
+              <span class="mt-1 block text-xs leading-5 text-emerald-950/65">Cámara detrás del personaje. WASD, espacio y órbita.</span>
             </button>
           </div>
 
@@ -96,8 +96,8 @@ export async function mountOceanScreen(
     terrainRenderer.setCameraMode(cameraMode);
     modeHint.textContent =
       cameraMode === 'third-person'
-        ? 'Arrastra para orbitar · Rueda para acercar · O para cambiar modo'
-        : 'Primera persona · O para cambiar modo';
+        ? 'WASD caminar · Espacio saltar · Arrastra para mirar · O cambia la vista'
+        : 'WASD caminar · Espacio saltar · O cambia la vista';
 
     for (const button of modeButtons) {
       const selected = button.dataset.cameraMode === cameraMode;
