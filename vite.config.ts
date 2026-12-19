@@ -19,5 +19,14 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // Three.js is about 546 kB minified but 135 kB gzipped.
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three/')) return 'three-vendor';
+        },
+      },
+    },
   },
 });
