@@ -22,7 +22,7 @@ export async function mountOceanScreen(
         data-mode-hint
         class="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full border border-white/40 bg-white/30 px-4 py-2 text-center text-xs text-emerald-950/80 shadow backdrop-blur-md sm:bottom-8"
       >
-        Clic para mirar · WASD caminar · Espacio saltar · Esc liberar cursor
+        Clic para mirar · WASD caminar · Shift correr · Espacio saltar · Esc liberar cursor
       </div>
     </main>
   `;

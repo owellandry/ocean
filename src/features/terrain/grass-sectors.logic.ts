@@ -88,6 +88,23 @@ export function hexCenter(q: number, r: number, side: number): { x: number; z: n
   return { x, z };
 }
 
+export function sortGrassCellsByDistance<T extends GrassCell>(
+  cells: T[],
+  originX: number,
+  originZ: number,
+  side: number,
+): void {
+  const sideX = side * Math.sqrt(3);
+  const sideZ = side * 1.5;
+  cells.sort((a, b) => {
+    const aX = sideX * (a.q + a.r * 0.5) - originX;
+    const aZ = sideZ * a.r - originZ;
+    const bX = sideX * (b.q + b.r * 0.5) - originX;
+    const bZ = sideZ * b.r - originZ;
+    return aX * aX + aZ * aZ - (bX * bX + bZ * bZ) || a.q - b.q || a.r - b.r;
+  });
+}
+
 export function cellSeed(col: number, row: number, worldSeed: number): number {
   let hash = (Math.imul(col | 0, 127_411) + Math.imul(row | 0, 311_717)) >>> 0;
   hash = (hash + (worldSeed >>> 0)) >>> 0;

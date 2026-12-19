@@ -10,6 +10,7 @@ import {
   lodTierFor,
   planGrassStreaming,
   ringDistance,
+  sortGrassCellsByDistance,
   shuffleGrassMatrices,
   type GrassCell,
   type GrassSector,
@@ -34,7 +35,7 @@ export interface GrassSectorWorkerResult {
   error?: string;
 }
 
-const GRASS_SECTOR_REVEAL_SECONDS = 0.55;
+const GRASS_SECTOR_REVEAL_SECONDS = 0.42;
 
 export function createGrassSectorWorker(): Worker | null {
   try {
@@ -121,7 +122,7 @@ export class GrassSectorStreamer {
 
   update(x: number, z: number, dt: number, camera: THREE.PerspectiveCamera): void {
     this.sync(x, z, camera);
-    this.processStreaming();
+    this.processStreaming(x, z);
     this.updateReveals(dt);
   }
 
@@ -202,13 +203,15 @@ export class GrassSectorStreamer {
     this.pendingKeys.add(key);
   }
 
-  private processStreaming(): void {
+  private processStreaming(x: number, z: number): void {
+    sortGrassCellsByDistance(this.readySectors, x, z, this.request.hexSide);
     const ready = this.readySectors.shift();
     if (ready) {
       this.mount(ready);
       return;
     }
 
+    sortGrassCellsByDistance(this.pendingLoads, x, z, this.request.hexSide);
     while (this.pendingLoads.length > 0) {
       const next = this.pendingLoads.shift();
       if (!next) break;

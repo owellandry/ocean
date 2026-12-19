@@ -13,6 +13,7 @@ export {
   parseGrassSectorBuffer,
   planGrassStreaming,
   ringDistance,
+  sortGrassCellsByDistance,
   shuffleGrassMatrices,
 } from './grass-sectors.logic';
 export type { GrassCell, GrassSector, GrassSectorRequest } from './grass-sectors.logic';

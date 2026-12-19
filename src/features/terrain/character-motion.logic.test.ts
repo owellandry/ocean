@@ -99,6 +99,22 @@ test('el salto despega y vuelve al suelo', () => {
   expect(airborne).toBeGreaterThan(tuning.groundY);
 });
 
+test('mantener shift aumenta la velocidad sin cambiar la dirección', () => {
+  const normal = stepCharacter(
+    resting(),
+    { wishX: 0, wishZ: -1, jump: false, dt: 1 / 60 },
+    tuning,
+  );
+  const sprinting = stepCharacter(
+    resting(),
+    { wishX: 0, wishZ: -1, jump: false, dt: 1 / 60, sprint: true },
+    tuning,
+  );
+
+  expect(sprinting.z).toBeLessThan(normal.z);
+  expect(Math.abs(sprinting.z / normal.z)).toBeCloseTo(1.6);
+});
+
 test('el personaje no sale del prado', () => {
   let state = resting();
   state.x = tuning.maxX;

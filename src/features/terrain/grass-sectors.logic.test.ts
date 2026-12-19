@@ -13,6 +13,7 @@ import {
   planGrassStreaming,
   ringDistance,
   sampleCell,
+  sortGrassCellsByDistance,
   shuffleGrassMatrices,
   type GrassSectorRequest,
 } from './grass-sectors.logic';
@@ -143,6 +144,14 @@ test('la distancia hexagonal es simétrica y mide los anillos axiales', () => {
   expect(ringDistance(origin, cell)).toBe(3);
   expect(ringDistance(cell, origin)).toBe(3);
   expect(ringDistance(origin, { q: 2, r: -2 })).toBe(2);
+});
+
+test('ordena los sectores desde el más cercano al jugador', () => {
+  const cells = [{ q: 1, r: -2 }, { q: 0, r: -1 }, { q: 0, r: 0 }];
+
+  sortGrassCellsByDistance(cells, 0, 0, 50);
+
+  expect(cells).toEqual([{ q: 0, r: 0 }, { q: 0, r: -1 }, { q: 1, r: -2 }]);
 });
 
 test('tres anillos cubren los 37 sectores alrededor del spawn', () => {

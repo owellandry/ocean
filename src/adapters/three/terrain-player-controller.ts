@@ -14,7 +14,18 @@ interface TerrainPlayerControllerOptions {
   motionTuning: MotionTuning;
 }
 
-const MOVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const MOVE_CODES = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'ShiftLeft',
+  'ShiftRight',
+]);
 
 export class TerrainPlayerController {
   private readonly heldKeys = new Set<string>();
@@ -59,7 +70,13 @@ export class TerrainPlayerController {
     );
     this.motion = stepCharacter(
       this.motion,
-      { wishX: wish.x, wishZ: wish.z, jump: this.jumpQueued, dt },
+      {
+        wishX: wish.x,
+        wishZ: wish.z,
+        jump: this.jumpQueued,
+        dt,
+        sprint: this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight'),
+      },
       motionTuning,
     );
     this.jumpQueued = false;

@@ -23,7 +23,10 @@ export interface MotionInput {
   wishZ: number;
   jump: boolean;
   dt: number;
+  sprint?: boolean;
 }
+
+const SPRINT_SPEED_MULTIPLIER = 1.6;
 
 export interface MotionTuning {
   walkSpeed: number;
@@ -77,8 +80,9 @@ export function stepCharacter(state: CharacterMotion, input: MotionInput, tuning
   if (wishLength > 1e-6) {
     const dirX = input.wishX / wishLength;
     const dirZ = input.wishZ / wishLength;
-    x += dirX * tuning.walkSpeed * dt;
-    z += dirZ * tuning.walkSpeed * dt;
+    const speed = tuning.walkSpeed * (input.sprint ? SPRINT_SPEED_MULTIPLIER : 1);
+    x += dirX * speed * dt;
+    z += dirZ * speed * dt;
     yaw = yawFacingNegativeZ(dirX, dirZ);
   }
 

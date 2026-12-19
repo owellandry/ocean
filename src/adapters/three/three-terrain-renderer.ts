@@ -4,6 +4,7 @@ import {
   TERRAIN_SCALE,
   generateGrassSector,
   grassSpacing,
+  sortGrassCellsByDistance,
   type GrassCell,
   type GrassSector,
   type GrassSectorRequest,
@@ -62,6 +63,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
     const visibility = new GrassSectorVisibility(grassRequest);
     const initialCells = visibility.cellsInView(0, 0, camera);
+    sortGrassCellsByDistance(initialCells, 0, 0, grassRequest.hexSide);
     let sectors: GrassSector[];
     if (grassWorker) {
       try {
