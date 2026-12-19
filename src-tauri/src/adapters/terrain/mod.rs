@@ -6,8 +6,8 @@
 //! 2. Baking noise textures once instead of computing per-fragment
 //! 3. Using SIMD-optimized math where available
 
-use crate::application::ports::{GrassInstance, TerrainData, TerrainGenerator, TerrainParams};
-use crate::domain::{Prng, dirt_mask, patch_value};
+use crate::application::ports::{TerrainData, TerrainGenerator, TerrainParams};
+use crate::domain::{GrassSector, GrassSectorParams, dirt_mask, patch_value};
 
 /// Texture size for baked noise masks (power of 2 for GPU efficiency).
 const MASK_SIZE: usize = 256;
@@ -32,66 +32,6 @@ impl RustTerrainGenerator {
             dirt_softness: 0.06,
             patch_scale: 0.15,
         }
-    }
-
-    /// Generate instance matrices for all grass blades.
-    fn generate_grass_instances(&self, params: &TerrainParams) -> Vec<GrassInstance> {
-        let mut rng = Prng::new(params.seed);
-        let mut instances = Vec::with_capacity(params.grass_count);
-
-        let columns = (params.grass_count as f32).sqrt().ceil() as usize;
-        let spacing = params.size / columns as f32;
-        let half_size = params.size / 2.0;
-
-        for row in 0..columns {
-            for col in 0..columns {
-                if instances.len() >= params.grass_count {
-                    break;
-                }
-
-                // Position with slight randomization.
-                let x = -half_size + (col as f32 + 0.5 + rng.range(-0.3, 0.3)) * spacing;
-                let z = -half_size + (row as f32 + 0.5 + rng.range(-0.3, 0.3)) * spacing;
-
-                // Random rotation around Y axis.
-                let angle = rng.range(0.0, std::f32::consts::TAU);
-                let (sin, cos) = angle.sin_cos();
-
-                // Random scale.
-                let width = rng.range(params.grass_min_width, params.grass_max_width);
-                let height = rng.range(params.grass_min_height, params.grass_max_height);
-
-                // Build 4x4 transformation matrix (column-major for WebGL/Three.js).
-                // Rotation around Y:
-                // [cos  0  sin  0]
-                // [0    1  0    0]
-                // [-sin 0  cos  0]
-                // [0    0  0    1]
-                // Then scale and translate.
-                let matrix = [
-                    cos * width,  // m00
-                    0.0,          // m10
-                    -sin * width, // m20
-                    0.0,          // m30
-                    0.0,          // m01
-                    height,       // m11
-                    0.0,          // m21
-                    0.0,          // m31
-                    sin * width,  // m02
-                    0.0,          // m12
-                    cos * width,  // m22
-                    0.0,          // m32
-                    x,            // m03 (translation)
-                    0.0,          // m13
-                    z,            // m23
-                    1.0,          // m33
-                ];
-
-                instances.push(GrassInstance { matrix });
-            }
-        }
-
-        instances
     }
 
     /// Bake a noise texture to avoid per-fragment FBM computation.
@@ -139,19 +79,20 @@ impl Default for RustTerrainGenerator {
 
 impl TerrainGenerator for RustTerrainGenerator {
     fn generate(&self, params: TerrainParams) -> TerrainData {
-        let grass_instances = self.generate_grass_instances(&params);
-        let instance_count = grass_instances.len();
-
-        // Bake noise textures once to avoid per-frame GPU computation.
+        // Grass is streamed by sector. This path only bakes the ground masks.
         let dirt_mask = self.bake_noise_mask(params.seed, MaskType::Dirt);
         let patch_mask = self.bake_noise_mask(params.seed, MaskType::Patch);
 
         TerrainData {
-            grass_instances,
-            instance_count,
+            grass_instances: Vec::new(),
+            instance_count: 0,
             dirt_mask,
             patch_mask,
         }
+    }
+
+    fn generate_grass_sectors(&self, params: GrassSectorParams) -> Vec<GrassSector> {
+        crate::domain::generate_grass_sectors(&params)
     }
 }
 
@@ -165,7 +106,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generates_instances() {
+    fn generate_leaves_grass_instances_empty() {
         let generator = RustTerrainGenerator::new();
         let params = TerrainParams {
             size: 100.0,
@@ -177,8 +118,8 @@ mod tests {
             seed: 42,
         };
         let data = generator.generate(params);
-        assert_eq!(data.instance_count, 100);
-        assert_eq!(data.grass_instances.len(), 100);
+        assert_eq!(data.instance_count, 0);
+        assert!(data.grass_instances.is_empty());
     }
 
     #[test]

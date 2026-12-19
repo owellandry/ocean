@@ -20,6 +20,13 @@ mod tests {
                 patch_mask: vec![0u8; 256 * 256 * 4],
             }
         }
+
+        fn generate_grass_sectors(
+            &self,
+            _params: crate::domain::GrassSectorParams,
+        ) -> Vec<crate::domain::GrassSector> {
+            Vec::new()
+        }
     }
 
     #[test]

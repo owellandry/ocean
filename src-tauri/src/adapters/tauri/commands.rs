@@ -1,9 +1,11 @@
 use serde::Serialize;
 use tauri::State;
+use tauri::ipc::Response;
 
 use crate::adapters::{RustTerrainGenerator, SystemClock};
 use crate::application::ports::{TerrainData, TerrainParams};
 use crate::application::use_cases;
+use crate::domain::{GrassSectorParams, pack_grass_sectors};
 
 #[derive(Serialize)]
 pub struct TimePayload {
@@ -46,4 +48,72 @@ pub fn generate_terrain(
         seed,
     };
     use_cases::generate_terrain::execute(&*generator, params)
+}
+
+#[tauri::command]
+pub fn generate_grass_sectors(
+    generator: State<'_, RustTerrainGenerator>,
+    map_size: f32,
+    spacing: f32,
+    hex_side: f32,
+    rings: u32,
+    origin_x: f32,
+    origin_z: f32,
+    min_width: f32,
+    max_width: f32,
+    min_height: f32,
+    max_height: f32,
+    seed: u32,
+) -> Result<Response, String> {
+    let params = GrassSectorParams {
+        map_size,
+        spacing,
+        hex_side,
+        rings,
+        origin_x,
+        origin_z,
+        min_width,
+        max_width,
+        min_height,
+        max_height,
+        seed,
+    };
+    validate_grass_sectors(&params)?;
+    let sectors = use_cases::generate_grass_sectors::execute(&*generator, params);
+    Ok(Response::new(pack_grass_sectors(&sectors)))
+}
+
+fn validate_grass_sectors(params: &GrassSectorParams) -> Result<(), String> {
+    if !positive(params.map_size) {
+        return Err("El tamaño del mapa tiene que ser mayor que cero.".into());
+    }
+    if !positive(params.spacing) {
+        return Err("El paso de la retícula tiene que ser mayor que cero.".into());
+    }
+    if !positive(params.hex_side) {
+        return Err("El lado del hexágono tiene que ser mayor que cero.".into());
+    }
+    if params.rings > 8 {
+        return Err("El radio activo no puede pasar de 8 anillos.".into());
+    }
+    if !params.min_width.is_finite()
+        || !params.max_width.is_finite()
+        || params.min_width > params.max_width
+    {
+        return Err("El ancho del pasto tiene que ser un rango finito.".into());
+    }
+    if !params.min_height.is_finite()
+        || !params.max_height.is_finite()
+        || params.min_height > params.max_height
+    {
+        return Err("El alto del pasto tiene que ser un rango finito.".into());
+    }
+    if !params.origin_x.is_finite() || !params.origin_z.is_finite() {
+        return Err("El origen del pasto tiene que ser finito.".into());
+    }
+    Ok(())
+}
+
+fn positive(value: f32) -> bool {
+    value.is_finite() && value > 0.0
 }

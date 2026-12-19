@@ -3,19 +3,18 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   TERRAIN_CONFIG,
   TERRAIN_SCALE,
+  generateGrassSectors,
+  grassSpacing,
+  hexCenter,
+  parseGrassSectorBuffer,
+  type GrassSector,
+  type GrassSectorRequest,
   type TerrainCameraMode,
   type TerrainRendererPort,
 } from '@/features/terrain';
 import { makeBladeGeometry, makeBladeMaterial, type BladeUniforms } from '@/adapters/three/materials/bladeMaterial';
 import { makeGroundMaterial, type GroundUniforms } from '@/adapters/three/materials/groundMaterial';
-import { generateTerrain, type TerrainData } from '@/adapters/tauri/terrain-client';
-
-interface GrassField {
-  mesh: THREE.InstancedMesh;
-  material: THREE.MeshLambertMaterial;
-  uniforms: BladeUniforms & GroundUniforms;
-  updateWind(time: number): void;
-}
+import { generateGrassSectors as fetchGrassSectors, generateTerrain } from '@/adapters/tauri/terrain-client';
 
 export class ThreeTerrainRenderer implements TerrainRendererPort {
   private cameraMode: TerrainCameraMode = 'third-person';
@@ -159,46 +158,54 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     ground.receiveShadow = true;
     scene.add(ground);
 
-    // ── Load terrain data from Rust ──────────────────────────────────────────
-    let terrainData: TerrainData;
+    // ── Load ground masks and the active grass sectors ──────────────────────
+    const grassRequest = createGrassRequest(worldUnitsPerMeter);
+    let dirtMask: number[];
+    let patchMask: number[];
     try {
-      terrainData = await generateTerrain({
+      const terrainData = await generateTerrain({
         size: TERRAIN_CONFIG.size,
         grassCount: TERRAIN_CONFIG.grassTufts,
-        grassMinWidth: TERRAIN_SCALE.grassMinWidthMeters * worldUnitsPerMeter,
-        grassMaxWidth: TERRAIN_SCALE.grassMaxWidthMeters * worldUnitsPerMeter,
-        grassMinHeight: TERRAIN_SCALE.grassMinHeightMeters * worldUnitsPerMeter,
-        grassMaxHeight: TERRAIN_SCALE.grassMaxHeightMeters * worldUnitsPerMeter,
-        seed: 0x0cea71,
+        grassMinWidth: grassRequest.minWidth,
+        grassMaxWidth: grassRequest.maxWidth,
+        grassMinHeight: grassRequest.minHeight,
+        grassMaxHeight: grassRequest.maxHeight,
+        seed: grassRequest.seed,
       });
+      dirtMask = terrainData.dirt_mask;
+      patchMask = terrainData.patch_mask;
     } catch (error) {
-      console.warn('Tauri not available, using fallback generation:', error);
-      terrainData = createFallbackTerrainData(worldUnitsPerMeter);
+      console.warn('Tauri not available, using fallback masks:', error);
+      const flat = new Array<number>(256 * 256 * 4).fill(128);
+      dirtMask = flat;
+      patchMask = flat.slice();
+    }
+
+    let sectors: GrassSector[];
+    try {
+      sectors = parseGrassSectorBuffer(await fetchGrassSectors(grassRequest));
+    } catch (error) {
+      console.warn('Sectores de pasto no disponibles, usando el generador local:', error);
+      sectors = generateGrassSectors(grassRequest);
     }
 
     // ── Create noise textures from baked data ────────────────────────────────
-    const dirtTexture = createNoiseTexture(terrainData.dirt_mask);
-    const patchTexture = createNoiseTexture(terrainData.patch_mask);
+    const dirtTexture = createNoiseTexture(dirtMask);
+    const patchTexture = createNoiseTexture(patchMask);
     u.uDirtMask.value = dirtTexture;
     u.uPatchMask.value = patchTexture;
 
-    // ── Grass with pre-computed instances ────────────────────────────────────
+    // ── One instanced mesh per active hex, sharing blade geometry ───────────
     const bladeGeo = makeBladeGeometry(3);
     const bladeMat = makeBladeMaterial(u);
-
-    const mesh = new THREE.InstancedMesh(bladeGeo, bladeMat, terrainData.instance_count);
-    const matrix = new THREE.Matrix4();
-
-    for (let i = 0; i < terrainData.instance_count; i++) {
-      const instance = terrainData.grass_instances[i];
-      matrix.fromArray(instance.matrix);
-      mesh.setMatrixAt(i, matrix);
-    }
-
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
-    scene.add(mesh);
+    const grassMeshes = createGrassMeshes(
+      scene,
+      bladeGeo,
+      bladeMat,
+      sectors,
+      grassRequest.hexSide,
+      grassRequest.maxHeight,
+    );
 
     const character = new THREE.Mesh(
       new THREE.CapsuleGeometry(characterRadius, characterHeight - characterRadius * 2, 5, 10),
@@ -235,13 +242,8 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     this.applyCameraMode = applyCameraMode;
     applyCameraMode(this.cameraMode);
 
-    const grass: GrassField = {
-      mesh,
-      material: bladeMat,
-      uniforms: u,
-      updateWind: (time: number) => {
-        u.uTime.value = time;
-      },
+    const updateWind = (time: number) => {
+      u.uTime.value = time;
     };
 
     const resize = () => {
@@ -262,7 +264,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       if (activeCameraMode === 'third-person') controls.update();
 
       const t = (time - startTime) / 1000;
-      grass.updateWind(t);
+      updateWind(t);
 
       renderer.render(scene, camera);
     };
@@ -274,10 +276,9 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       controls.dispose();
       ground.geometry.dispose();
       ground.material.dispose();
+      for (const grassMesh of grassMeshes) grassMesh.dispose();
       bladeGeo.dispose();
       bladeMat.dispose();
-      mesh.geometry.dispose();
-      mesh.material.dispose();
       character.geometry.dispose();
       character.material.dispose();
       dirtTexture.dispose();
@@ -311,55 +312,56 @@ function createNoiseTexture(data: number[]): THREE.DataTexture {
   return texture;
 }
 
-function createFallbackTerrainData(worldUnitsPerMeter: number): TerrainData {
-  // Fallback when Tauri is not available (e.g., in browser during dev).
-  const random = createRandom(0x0cea71);
-  const { size, grassTufts } = TERRAIN_CONFIG;
-  const grass_instances: { matrix: number[] }[] = [];
-
-  const columns = Math.ceil(Math.sqrt(grassTufts));
-  const spacing = size / columns;
-  const halfSize = size / 2;
-
-  for (let row = 0; row < columns && grass_instances.length < grassTufts; row++) {
-    for (let column = 0; column < columns && grass_instances.length < grassTufts; column++) {
-      const x = -halfSize + (column + 0.5 + (random() - 0.5) * 0.6) * spacing;
-      const z = -halfSize + (row + 0.5 + (random() - 0.5) * 0.6) * spacing;
-      const angle = random() * Math.PI * 2;
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-      const width =
-        (TERRAIN_SCALE.grassMinWidthMeters +
-          random() * (TERRAIN_SCALE.grassMaxWidthMeters - TERRAIN_SCALE.grassMinWidthMeters)) *
-        worldUnitsPerMeter;
-      const height =
-        (TERRAIN_SCALE.grassMinHeightMeters +
-          random() * (TERRAIN_SCALE.grassMaxHeightMeters - TERRAIN_SCALE.grassMinHeightMeters)) *
-        worldUnitsPerMeter;
-
-      grass_instances.push({
-        matrix: [
-          cos * width, 0, -sin * width, 0,
-          0, height, 0, 0,
-          sin * width, 0, cos * width, 0,
-          x, 0, z, 1,
-        ],
-      });
-    }
-  }
-
+function createGrassRequest(worldUnitsPerMeter: number): GrassSectorRequest {
   return {
-    grass_instances,
-    instance_count: grass_instances.length,
-    dirt_mask: new Array(256 * 256 * 4).fill(128),
-    patch_mask: new Array(256 * 256 * 4).fill(128),
+    mapSize: TERRAIN_CONFIG.size,
+    spacing: grassSpacing(TERRAIN_CONFIG.size, TERRAIN_CONFIG.grassTufts),
+    hexSide: TERRAIN_CONFIG.hexSideMeters * worldUnitsPerMeter,
+    rings: TERRAIN_CONFIG.activeRings,
+    originX: 0,
+    originZ: 0,
+    minWidth: TERRAIN_SCALE.grassMinWidthMeters * worldUnitsPerMeter,
+    maxWidth: TERRAIN_SCALE.grassMaxWidthMeters * worldUnitsPerMeter,
+    minHeight: TERRAIN_SCALE.grassMinHeightMeters * worldUnitsPerMeter,
+    maxHeight: TERRAIN_SCALE.grassMaxHeightMeters * worldUnitsPerMeter,
+    seed: 0x0cea71,
   };
 }
 
-function createRandom(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
-    return state / 4_294_967_296;
-  };
+function createGrassMeshes(
+  scene: THREE.Scene,
+  bladeGeo: THREE.BufferGeometry,
+  bladeMat: THREE.Material,
+  sectors: GrassSector[],
+  hexSide: number,
+  maxHeight: number,
+): THREE.InstancedMesh[] {
+  const meshes: THREE.InstancedMesh[] = [];
+  let total = 0;
+
+  for (const sector of sectors) {
+    const count = sector.matrices.length / 16;
+    if (count === 0) continue;
+
+    const mesh = new THREE.InstancedMesh(bladeGeo, bladeMat, count);
+    const destination = mesh.instanceMatrix.array;
+    if (!(destination instanceof Float32Array) || destination.length !== sector.matrices.length) {
+      throw new Error('No se pudo reservar el buffer de instancias del pasto.');
+    }
+    destination.set(sector.matrices);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+
+    // The shared blade geometry sits at the origin. Without a sphere on the
+    // mesh, frustum culling hides a sector as soon as the camera leaves (0, 0).
+    const center = hexCenter(sector.q, sector.r, hexSide);
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(center.x, 0, center.z), hexSide + maxHeight);
+    scene.add(mesh);
+    meshes.push(mesh);
+    total += count;
+  }
+
+  console.info(`Pasto activo: ${meshes.length} sectores, ${total} instancias`);
+  return meshes;
 }

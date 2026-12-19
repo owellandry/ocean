@@ -9,7 +9,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::greet,
             commands::get_time,
-            commands::generate_terrain
+            commands::generate_terrain,
+            commands::generate_grass_sectors
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar la aplicación Tauri");

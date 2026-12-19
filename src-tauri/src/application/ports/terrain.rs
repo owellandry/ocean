@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::domain::{GrassSector, GrassSectorParams};
+
 /// Instance matrix data for a grass blade (column-major 4x4 matrix as 16 floats).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GrassInstance {
@@ -34,4 +36,5 @@ pub struct TerrainParams {
 /// Port for terrain generation operations.
 pub trait TerrainGenerator: Send + Sync {
     fn generate(&self, params: TerrainParams) -> TerrainData;
+    fn generate_grass_sectors(&self, params: GrassSectorParams) -> Vec<GrassSector>;
 }

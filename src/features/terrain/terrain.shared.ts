@@ -2,6 +2,10 @@ export const TERRAIN_CONFIG = {
   size: 500,
   grassTufts: 400_000,
   groundSegments: 80,
+  /** Flat-to-vertex length of a grass sector, in meters. */
+  hexSideMeters: 5,
+  /** Rings around the player's cell. Two rings plus the center are 19 sectors. */
+  activeRings: 2,
 } as const;
 
 /** The meadow is 50 × 50 m while retaining the existing 500-unit terrain. */

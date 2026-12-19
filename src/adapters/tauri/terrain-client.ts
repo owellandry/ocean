@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { GrassSectorRequest } from '@/features/terrain';
 
 export interface GrassInstance {
   matrix: number[];
@@ -19,6 +20,32 @@ export interface TerrainParams {
   grassMinHeight: number;
   grassMaxHeight: number;
   seed: number;
+}
+
+export async function generateGrassSectors(params: GrassSectorRequest): Promise<ArrayBuffer> {
+  const payload = await invoke<ArrayBuffer | Uint8Array>('generate_grass_sectors', {
+    mapSize: params.mapSize,
+    spacing: params.spacing,
+    hexSide: params.hexSide,
+    rings: params.rings,
+    originX: params.originX,
+    originZ: params.originZ,
+    minWidth: params.minWidth,
+    maxWidth: params.maxWidth,
+    minHeight: params.minHeight,
+    maxHeight: params.maxHeight,
+    seed: params.seed,
+  });
+
+  if (payload instanceof ArrayBuffer) return payload;
+  if (ArrayBuffer.isView(payload)) {
+    const copy = new ArrayBuffer(payload.byteLength);
+    new Uint8Array(copy).set(
+      new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength),
+    );
+    return copy;
+  }
+  throw new Error('La respuesta de sectores no es un buffer binario.');
 }
 
 export async function generateTerrain(params: TerrainParams): Promise<TerrainData> {
