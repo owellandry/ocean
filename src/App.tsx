@@ -1,15 +1,8 @@
-import { GreetingAdapter } from './adapters/tauri/greeting-adapter';
-import { SystemTimeAdapter } from './adapters/tauri/system-time-adapter';
+import { ThreeTerrainRenderer } from './adapters/three/three-terrain-renderer';
 import { OceanPage } from './presentation/pages/ocean-page';
 
-const greetingGateway = new GreetingAdapter();
-const systemTimeGateway = new SystemTimeAdapter();
+const terrainRenderer = new ThreeTerrainRenderer();
 
 export default function App() {
-  return (
-    <OceanPage
-      greetingGateway={greetingGateway}
-      systemTimeGateway={systemTimeGateway}
-    />
-  );
+  return <OceanPage terrainRenderer={terrainRenderer} />;
 }

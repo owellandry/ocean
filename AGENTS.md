@@ -2,10 +2,19 @@
 
 Estas reglas aplican a todo el repositorio y son la fuente de verdad para cualquier agente.
 
+## Producto y dirección visual
+- Ocean es un videojuego de naturaleza estilizada, no una demo de UI.
+- Mantén la dirección de arte: geometría low poly, texturas hand-painted, materiales stylized, iluminación soft, entornos stylized nature y agua con shader stylized.
+- Prioriza coherencia visual, legibilidad y rendimiento en tiempo real al añadir escenas, assets o efectos.
+- La primera escena es un terreno plano de 500 × 500 unidades; conserva esas dimensiones hasta que se solicite cambiarlas.
+- La hierba debe usar instancing y variación procedural determinista para conservar densidad sin disparar el coste de renderizado.
+
 ## Stack y herramientas
 - Usa Bun exclusivamente: `bun install --frozen-lockfile`, `bun run <script>` y `bunx <tool>`.
 - Mantén `bun.lock`; no añadas ni regeneres `package-lock.json`. No uses npm, npx, Yarn ni pnpm.
 - Los comandos `beforeDevCommand` y `beforeBuildCommand` de Tauri deben invocar scripts con Bun.
+- Añade dependencias solo cuando una funcionalidad concreta las necesite; evalúa alternativas mantenidas y compatibles antes de instalarlas con Bun.
+- Three.js es el motor 3D actual. Mantén su uso bajo `src/adapters/three/`; no añadas otra integración gráfica salvo que resuelva una necesidad concreta.
 - Mantén Tailwind para estilos; no agregues CSS de componentes si una utilidad de Tailwind resuelve el caso.
 
 ## Arquitectura hexagonal

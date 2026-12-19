@@ -1,38 +1,26 @@
-import {
-  GreetingVisual,
-  useGreeting,
-  type GreetingGateway,
-} from '../../features/greeting';
-import {
-  SystemTimeVisual,
-  useSystemTime,
-  type SystemTimeGateway,
-} from '../../features/system-time';
+import { TerrainVisual } from '../../features/terrain';
+import type { TerrainRendererPort } from '../../features/terrain';
 
 interface OceanPageProps {
-  greetingGateway: GreetingGateway;
-  systemTimeGateway: SystemTimeGateway;
+  terrainRenderer: TerrainRendererPort;
 }
 
-export function OceanPage({ greetingGateway, systemTimeGateway }: OceanPageProps) {
-  const greeting = useGreeting(greetingGateway);
-  const systemTime = useSystemTime(systemTimeGateway);
-
+export function OceanPage({ terrainRenderer }: OceanPageProps) {
   return (
-    <div className="flex min-h-screen flex-col items-center bg-gradient-to-br from-slate-900 to-blue-900 p-6 font-sans text-slate-50 sm:p-8">
-      <header className="mb-8 text-center">
-        <h1 className="mb-2 bg-gradient-to-r from-cyan-400 to-indigo-400 bg-clip-text text-5xl font-bold text-transparent">
-          Ocean
-        </h1>
-        <p className="text-lg text-slate-400">
-          Construido con <strong>Rust</strong> + <strong>Tauri</strong> + <strong>React</strong>
+    <main className="relative h-screen w-full overflow-hidden bg-[#c6ded2] font-sans text-slate-900">
+      <TerrainVisual renderer={terrainRenderer} />
+      <header className="pointer-events-none absolute left-5 top-5 rounded-2xl border border-white/50 bg-white/35 px-5 py-4 shadow-lg backdrop-blur-md sm:left-8 sm:top-8">
+        <p className="text-[10px] font-bold tracking-[0.35em] text-emerald-900/70">
+          OCEAN · TERRENO
         </p>
+        <h1 className="mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">
+          Pradera inicial
+        </h1>
+        <p className="mt-1 text-xs text-emerald-950/70">Mapa plano · 500 × 500</p>
       </header>
-
-      <main className="flex w-full max-w-[800px] flex-wrap justify-center gap-8">
-        <GreetingVisual {...greeting} />
-        <SystemTimeVisual {...systemTime} />
-      </main>
-    </div>
+      <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full border border-white/40 bg-white/30 px-4 py-2 text-xs text-emerald-950/80 shadow backdrop-blur-md sm:bottom-8">
+        Arrastra para orbitar · Rueda para acercar
+      </div>
+    </main>
   );
 }
