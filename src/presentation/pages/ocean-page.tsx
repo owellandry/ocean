@@ -1,5 +1,4 @@
-import { TerrainVisual } from '../../features/terrain';
-import type { TerrainRendererPort } from '../../features/terrain';
+import { TerrainVisual, type TerrainRendererPort } from '@/features/terrain';
 
 interface OceanPageProps {
   terrainRenderer: TerrainRendererPort;

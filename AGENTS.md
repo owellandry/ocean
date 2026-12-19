@@ -23,6 +23,8 @@ Estas reglas aplican a todo el repositorio y son la fuente de verdad para cualqu
 - La aplicación contiene casos de uso y puertos; los adaptadores traducen entre esos puertos y React, Tauri o el sistema operativo.
 - Inyecta los adaptadores desde los puntos de composición; no los construyas dentro de casos de uso.
 - Mantén módulos pequeños, cohesivos y con una API pública explícita. No importes internals de otro módulo.
+- Usa obligatoriamente el alias `@/` para todo import entre carpetas; no uses `../` ni `../../` para cruzar directorios. Reserva `./` para archivos hermanos en la misma carpeta.
+- Mantén el alias `@/` sincronizado en TypeScript y Vite.
 
 ## Arranque y rutas
 - `src/main.tsx` solo monta React y carga los estilos globales. `src/App.tsx` solo compone dependencias y el árbol de rutas.

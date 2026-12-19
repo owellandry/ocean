@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { getErrorMessage } from '../../shared/application';
+import { getErrorMessage } from '@/shared/application';
 import type { GreetingGateway } from './greeting.shared';
 
 export function useGreeting(gateway: GreetingGateway) {

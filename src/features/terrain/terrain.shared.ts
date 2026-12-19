@@ -1,6 +1,6 @@
 export const TERRAIN_CONFIG = {
   size: 500,
-  grassTufts: 90_000,
+  grassTufts: 400_000,
   groundSegments: 80,
 } as const;
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { getErrorMessage } from '../../shared/application';
+import { getErrorMessage } from '@/shared/application';
 import type { SystemTimeGateway } from './system-time.shared';
 
 export function useSystemTime(gateway: SystemTimeGateway) {

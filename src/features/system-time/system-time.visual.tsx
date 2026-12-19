@@ -1,4 +1,4 @@
-import { ActionButton, FeatureCard, ResultMessage } from '../../shared/ui';
+import { ActionButton, FeatureCard, ResultMessage } from '@/shared/ui';
 import type { SystemTimeViewModel } from './system-time.shared';
 
 export function SystemTimeVisual({ result, onRequest }: SystemTimeViewModel) {

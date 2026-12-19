@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { TERRAIN_CONFIG } from '../../features/terrain';
-import type { TerrainRendererPort } from '../../features/terrain';
+import { TERRAIN_CONFIG, type TerrainRendererPort } from '@/features/terrain';
+import { makeBladeGeometry, makeBladeMaterial, type BladeUniforms } from './materials/bladeMaterial';
+import { makeGroundMaterial, type GroundUniforms } from './materials/groundMaterial';
 
 interface DirtPatch {
   x: number;
@@ -13,7 +14,8 @@ interface DirtPatch {
 
 interface GrassField {
   mesh: THREE.InstancedMesh;
-  material: THREE.MeshStandardMaterial;
+  material: THREE.MeshLambertMaterial;
+  uniforms: BladeUniforms & GroundUniforms;
   updateWind(time: number): void;
 }
 
@@ -28,16 +30,31 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const scene = new THREE.Scene();
     const fogColor = new THREE.Color('#c6ded2');
     scene.background = fogColor;
     scene.fog = new THREE.Fog(fogColor, 170, 560);
-    scene.add(new THREE.HemisphereLight('#e4f5ff', '#586f43', 1.8));
+
+    const hemi = new THREE.HemisphereLight('#e4f5ff', '#586f43', 1.8);
+    scene.add(hemi);
 
     const sunlight = new THREE.DirectionalLight('#fff1ca', 2.1);
     sunlight.position.set(-90, 150, 70);
+    sunlight.castShadow = true;
+    sunlight.shadow.mapSize.width = 2048;
+    sunlight.shadow.mapSize.height = 2048;
+    sunlight.shadow.camera.near = 0.5;
+    sunlight.shadow.camera.far = 500;
+    sunlight.shadow.camera.left = -250;
+    sunlight.shadow.camera.right = 250;
+    sunlight.shadow.camera.top = 250;
+    sunlight.shadow.camera.bottom = -250;
+    sunlight.shadow.bias = -0.0005;
     scene.add(sunlight);
+    scene.add(sunlight.target);
 
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 900);
     camera.position.set(0, 90, 140);
@@ -53,21 +70,132 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
     const random = createRandom(0x0cea71);
     const patches = createDirtPatches(random);
-    const groundTexture = createGroundTexture(patches, createRandom(0x51a7d));
-    groundTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
-    const groundMaterial = new THREE.MeshStandardMaterial({
-      map: groundTexture,
-      vertexColors: true,
-      roughness: 1,
-      flatShading: true,
-    });
-    const ground = new THREE.Mesh(createGroundGeometry(createRandom(0x4a29)), groundMaterial);
+    // ── Shared uniforms (blades + ground read from the same bag) ─────────────
+    const u: BladeUniforms & GroundUniforms = {
+      uTime: { value: 0 },
+
+      uWindStrength: { value: 0.1 },
+      uWindSpeed: { value: 1.3 },
+      uWindFreq: { value: 0.4 },
+      uWindTurb: { value: 0.3 },
+      uWindLean: { value: 0.5 },
+      uWindDir: { value: new THREE.Vector2(1, 0) },
+
+      uGrassBottom: { value: new THREE.Color('#4f7c13') },
+      uGrassTop: { value: new THREE.Color('#79a01c') },
+      uBrightness: { value: 0.8 },
+      uGradStart: { value: 0.15 },
+      uGradEnd: { value: 1.0 },
+      uGradPower: { value: 1.6 },
+
+      uPatchLush: { value: new THREE.Color('#6f9a2a') },
+      uPatchDry: { value: new THREE.Color('#b8a94e') },
+      uPatchStrength: { value: 0.35 },
+      uPatchScale: { value: 0.15 },
+      uPatchBias: { value: 1.6 },
+
+      uShadowStrength: { value: 0.6 },
+      uShadowSamples: { value: 4 },
+      uShadowSampleY: { value: 0.4 },
+      uShadowRadius: { value: 0.3 },
+
+      uDirtColor: { value: new THREE.Color('#ac956c') },
+      uDirtScale: { value: 0.4 },
+      uDirtCoverage: { value: 0.41 },
+      uDirtSoftness: { value: 0.06 },
+      uDirtWarp: { value: 0.2 },
+      uDirtCut: { value: 1.0 },
+      uDirtBlend: { value: 0.8 },
+
+      uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+      uSunColor: { value: new THREE.Color(1, 1, 1) },
+      uTransColor: { value: new THREE.Color('#c1e54d') },
+      uTransStrength: { value: 2.5 },
+      uTransPower: { value: 3.0 },
+      uTransTip: { value: 0.6 },
+      uTransShadow: { value: 1.0 },
+
+      uWindFixLocal: { value: 1 },
+
+      uRockFlatten: { value: 0.85 },
+      uRockBend: { value: 0.25 },
+      uRockRadiusMul: { value: 1.0 },
+      uRockFalloff: { value: 0.35 },
+      uRocks: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
+      uRockCount: { value: 0 },
+
+      uTintFloor: { value: 1 },
+      uFlatFloorNormal: { value: 1 },
+      uGndVarColor: { value: new THREE.Color('#c4a77d') },
+      uGndVarScale: { value: 1.24 },
+      uGndVarStrength: { value: 0.9 },
+      uGndGrainScale: { value: 6.7 },
+      uGndGrainStrength: { value: 0.95 },
+      uGndReliefScale: { value: 0.5 },
+      uGndReliefStrength: { value: 0.0 },
+    };
+
+    // ── Ground ───────────────────────────────────────────────────────────────
+    const groundGeo = createGroundGeometry(random);
+    const groundMat = makeGroundMaterial(u, new THREE.Color('#4f7c13'));
+    const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.receiveShadow = true;
     scene.add(ground);
 
-    const grass = createGrassField(patches, createRandom(0x6a551));
-    scene.add(grass.mesh);
+    // ── Grass ────────────────────────────────────────────────────────────────
+    const bladeGeo = makeBladeGeometry(3);
+    const bladeMat = makeBladeMaterial(u);
+
+    const { size, grassTufts } = TERRAIN_CONFIG;
+    const mesh = new THREE.InstancedMesh(bladeGeo, bladeMat, grassTufts);
+
+    const columns = Math.ceil(Math.sqrt(grassTufts));
+    const spacing = size / columns;
+    const halfSize = size / 2;
+    const position = new THREE.Vector3();
+    const rotation = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    const up = new THREE.Vector3(0, 1, 0);
+    let instance = 0;
+
+    for (let row = 0; row < columns && instance < grassTufts; row += 1) {
+      for (let column = 0; column < columns && instance < grassTufts; column += 1) {
+        const x = -halfSize + (column + 0.5 + (random() - 0.5) * 0.6) * spacing;
+        const z = -halfSize + (row + 0.5 + (random() - 0.5) * 0.6) * spacing;
+        const inDirt = patches.some((p) => {
+          const dx = (x - p.x) / p.radiusX;
+          const dz = (z - p.z) / p.radiusZ;
+          return dx * dx + dz * dz < 0.72;
+        });
+        if (inDirt) continue;
+
+        position.set(x, 0, z);
+        rotation.setFromAxisAngle(up, random() * Math.PI * 2);
+        const width = 1.4 + random() * 1.4;
+        const length = 4.0 + random() * 4.8;
+        scale.set(width, length, width);
+        matrix.compose(position, rotation, scale);
+        mesh.setMatrixAt(instance, matrix);
+        instance += 1;
+      }
+    }
+
+    mesh.count = instance;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+
+    const grass: GrassField = {
+      mesh,
+      material: bladeMat,
+      uniforms: u,
+      updateWind: (time: number) => {
+        u.uTime.value = time;
+      },
+    };
 
     const resize = () => {
       const width = canvas.clientWidth || window.innerWidth;
@@ -85,7 +213,20 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     const animate = (time: number) => {
       animationFrame = window.requestAnimationFrame(animate);
       controls.update();
-      grass.updateWind((time - startTime) / 1000);
+
+      const t = (time - startTime) / 1000;
+      grass.updateWind(t);
+
+      // Mirror the directional light into the shader uniforms.
+      sunlight.getWorldPosition(new THREE.Vector3().copy(u.uSunDir.value).negate());
+      sunlight.target.getWorldPosition(new THREE.Vector3());
+      const lightPos = new THREE.Vector3();
+      const targetPos = new THREE.Vector3();
+      sunlight.getWorldPosition(lightPos);
+      sunlight.target.getWorldPosition(targetPos);
+      u.uSunDir.value.subVectors(lightPos, targetPos).normalize();
+      u.uSunColor.value.copy(sunlight.color).multiplyScalar(sunlight.intensity);
+
       renderer.render(scene, camera);
     };
     animationFrame = window.requestAnimationFrame(animate);
@@ -96,9 +237,10 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       controls.dispose();
       ground.geometry.dispose();
       ground.material.dispose();
-      groundTexture.dispose();
-      grass.mesh.geometry.dispose();
-      grass.material.dispose();
+      bladeGeo.dispose();
+      bladeMat.dispose();
+      mesh.geometry.dispose();
+      mesh.material.dispose();
       renderer.dispose();
     };
   }
@@ -135,124 +277,6 @@ function createGroundGeometry(random: () => number): THREE.BufferGeometry {
   return geometry;
 }
 
-function createGrassField(patches: DirtPatch[], random: () => number): GrassField {
-  const { size, grassTufts } = TERRAIN_CONFIG;
-  const geometry = createGrassTuftGeometry();
-  const material = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    roughness: 0.92,
-    flatShading: true,
-    side: THREE.DoubleSide,
-  });
-
-  let updateWind = (_time: number) => {};
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = { value: 0 };
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <common>',
-      '#include <common>\nuniform float uTime;',
-    );
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      `#include <begin_vertex>
-        #ifdef USE_INSTANCING
-          float bladeHeight = max(transformed.y, 0.0);
-          float phase = uTime * 0.8 + instanceMatrix[3].x * 0.035 + instanceMatrix[3].z * 0.027;
-          transformed.x += sin(phase) * bladeHeight * 0.14;
-          transformed.z += cos(phase * 0.76) * bladeHeight * 0.08;
-        #endif`,
-    );
-    updateWind = (time) => {
-      shader.uniforms.uTime.value = time;
-    };
-  };
-  material.customProgramCacheKey = () => 'ocean-grass-wind-v1';
-
-  const mesh = new THREE.InstancedMesh(geometry, material, grassTufts);
-  const colors = ['#4c713a', '#5a7d3b', '#718f43', '#819b4a', '#a2ad55'].map(
-    (color) => new THREE.Color(color),
-  );
-  const columns = Math.ceil(Math.sqrt(grassTufts));
-  const spacing = size / columns;
-  const halfSize = size / 2;
-  const position = new THREE.Vector3();
-  const scale = new THREE.Vector3();
-  const rotation = new THREE.Quaternion();
-  const matrix = new THREE.Matrix4();
-  const up = new THREE.Vector3(0, 1, 0);
-  let instance = 0;
-
-  for (let row = 0; row < columns && instance < grassTufts; row += 1) {
-    for (let column = 0; column < columns && instance < grassTufts; column += 1) {
-      const x = -halfSize + (column + 0.5 + (random() - 0.5) * 1.15) * spacing;
-      const z = -halfSize + (row + 0.5 + (random() - 0.5) * 1.15) * spacing;
-      if (isInsideDirtPatch(x, z, patches)) continue;
-
-      position.set(x, 0, z);
-      rotation.setFromAxisAngle(up, random() * Math.PI * 2);
-      const width = 0.9 + random() * 0.65;
-      scale.set(width, 1.35 + random() * 1.2, width);
-      matrix.compose(position, rotation, scale);
-      mesh.setMatrixAt(instance, matrix);
-      mesh.setColorAt(instance, colors[Math.floor(random() * colors.length)]);
-      instance += 1;
-    }
-  }
-
-  mesh.count = instance;
-  mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  mesh.computeBoundingSphere();
-
-  return { mesh, material, updateWind };
-}
-
-function createGrassTuftGeometry(): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const bladeCount = 4;
-  const baseWidth = 0.14;
-
-  for (let blade = 0; blade < bladeCount; blade += 1) {
-    const angle = (blade / bladeCount) * Math.PI;
-    const directionX = Math.cos(angle);
-    const directionZ = Math.sin(angle);
-    const sideX = -directionZ;
-    const sideZ = directionX;
-
-    const baseLeft = [-sideX * baseWidth, 0.015, -sideZ * baseWidth];
-    const baseRight = [sideX * baseWidth, 0.015, sideZ * baseWidth];
-    const middleLeft = [
-      directionX * 0.05 - sideX * baseWidth * 0.55,
-      0.52,
-      directionZ * 0.05 - sideZ * baseWidth * 0.55,
-    ];
-    const middleRight = [
-      directionX * 0.05 + sideX * baseWidth * 0.55,
-      0.52,
-      directionZ * 0.05 + sideZ * baseWidth * 0.55,
-    ];
-    const tip = [directionX * 0.28, 1, directionZ * 0.28];
-
-    appendTriangle(positions, baseLeft, baseRight, middleRight);
-    appendTriangle(positions, baseLeft, middleRight, middleLeft);
-    appendTriangle(positions, middleLeft, middleRight, tip);
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-function appendTriangle(
-  positions: number[],
-  a: number[],
-  b: number[],
-  c: number[],
-): void {
-  positions.push(...a, ...b, ...c);
-}
-
 function createDirtPatches(random: () => number): DirtPatch[] {
   const margin = TERRAIN_CONFIG.size * 0.06;
   const halfSize = TERRAIN_CONFIG.size / 2;
@@ -264,106 +288,6 @@ function createDirtPatches(random: () => number): DirtPatch[] {
     radiusZ: 4 + random() * 9,
     rotation: random() * Math.PI,
   }));
-}
-
-function isInsideDirtPatch(x: number, z: number, patches: DirtPatch[]): boolean {
-  return patches.some((patch) => {
-    const dx = (x - patch.x) / patch.radiusX;
-    const dz = (z - patch.z) / patch.radiusZ;
-    return dx * dx + dz * dz < 0.72;
-  });
-}
-
-function createGroundTexture(
-  patches: DirtPatch[],
-  random: () => number,
-): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 1024;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('No se pudo crear la textura del terreno.');
-
-  context.fillStyle = '#71894e';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-
-  const grassPaint = ['#91a45e', '#607e46', '#a3a967', '#7b9651'];
-  for (let stroke = 0; stroke < 620; stroke += 1) {
-    context.globalAlpha = 0.08 + random() * 0.14;
-    context.fillStyle = grassPaint[Math.floor(random() * grassPaint.length)];
-    context.beginPath();
-    context.ellipse(
-      random() * canvas.width,
-      random() * canvas.height,
-      8 + random() * 42,
-      5 + random() * 26,
-      random() * Math.PI,
-      0,
-      Math.PI * 2,
-    );
-    context.fill();
-  }
-
-  for (let stroke = 0; stroke < 2300; stroke += 1) {
-    const x = random() * canvas.width;
-    const y = random() * canvas.height;
-    context.globalAlpha = 0.12 + random() * 0.18;
-    context.strokeStyle = grassPaint[Math.floor(random() * grassPaint.length)];
-    context.lineWidth = 1 + random() * 2.5;
-    context.beginPath();
-    context.moveTo(x, y);
-    context.lineTo(x + 2 + random() * 15, y - 1 + random() * 3);
-    context.stroke();
-  }
-
-  for (const patch of patches) {
-    paintDirtPatch(context, patch, random);
-  }
-
-  context.globalAlpha = 1;
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.generateMipmaps = true;
-  return texture;
-}
-
-function paintDirtPatch(
-  context: CanvasRenderingContext2D,
-  patch: DirtPatch,
-  random: () => number,
-): void {
-  const { size } = TERRAIN_CONFIG;
-  const width = context.canvas.width;
-  const height = context.canvas.height;
-  const x = (patch.x / size + 0.5) * width;
-  const y = (0.5 - patch.z / size) * height;
-
-  context.save();
-  context.translate(x, y);
-  context.rotate(-patch.rotation);
-  context.scale((patch.radiusX * width) / size, (patch.radiusZ * height) / size);
-  context.beginPath();
-
-  for (let point = 0; point < 18; point += 1) {
-    const angle = (point / 18) * Math.PI * 2;
-    const radius = 0.78 + random() * 0.32;
-    const px = Math.cos(angle) * radius;
-    const py = Math.sin(angle) * radius;
-    if (point === 0) context.moveTo(px, py);
-    else context.lineTo(px, py);
-  }
-
-  context.closePath();
-  context.globalAlpha = 0.78;
-  context.fillStyle = '#927d57';
-  context.fill();
-  context.globalAlpha = 0.2;
-  context.strokeStyle = '#c1a775';
-  context.lineWidth = 0.18;
-  context.stroke();
-  context.restore();
 }
 
 function createRandom(seed: number): () => number {

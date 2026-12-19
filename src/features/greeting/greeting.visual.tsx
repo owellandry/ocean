@@ -1,4 +1,4 @@
-import { ActionButton, FeatureCard, ResultMessage } from '../../shared/ui';
+import { ActionButton, FeatureCard, ResultMessage } from '@/shared/ui';
 import type { GreetingViewModel } from './greeting.shared';
 
 export function GreetingVisual({
