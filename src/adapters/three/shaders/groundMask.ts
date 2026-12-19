@@ -4,45 +4,33 @@ export const GROUND_MASK_UNIFORMS = /* glsl */ `
   uniform float uDirtCoverage;
   uniform float uDirtSoftness;
   uniform float uDirtWarp;
+  uniform sampler2D uDirtMask;
+  uniform sampler2D uPatchMask;
 `;
 
 export const GROUND_MASK_GLSL = /* glsl */ `
-  float _gmHash(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 19.19);
-    return fract(p.x * p.y);
+  // Sample pre-baked noise textures instead of computing FBM per-fragment.
+  // This is the key optimization: GPU samples a 256x256 texture instead of
+  // running 4 octaves of noise for every pixel.
+  
+  float sampleDirtMask(vec2 worldXZ) {
+    vec2 uv = (worldXZ + 250.0) / 500.0;
+    return texture2D(uDirtMask, uv).r;
+  }
+  
+  float samplePatchMask(vec2 worldXZ) {
+    vec2 uv = (worldXZ + 250.0) / 500.0;
+    return texture2D(uPatchMask, uv).r;
   }
 
-  float _gmNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(_gmHash(i), _gmHash(i + vec2(1.0, 0.0)), u.x),
-      mix(_gmHash(i + vec2(0.0, 1.0)), _gmHash(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-
-  float _gmFbm(vec2 p) {
-    float v = 0.0, a = 0.5, n = 0.0;
-    for (int i = 0; i < 4; i++) {
-      v += a * _gmNoise(p);
-      n += a;
-      p = p * 2.03 + vec2(3.1, 7.7);
-      a *= 0.5;
-    }
-    return v / max(n, 0.001);
-  }
-
+  // Legacy functions kept for compatibility with existing shader code.
   float groundDirt(vec2 worldXZ) {
-    vec2 p = worldXZ * uDirtScale;
-    if (uDirtWarp > 0.001) {
-      vec2 w = vec2(_gmFbm(p + vec2(11.3, 2.7)), _gmFbm(p + vec2(5.9, 17.1)));
-      p += (w - 0.5) * uDirtWarp;
-    }
-    float n = _gmFbm(p);
-    float threshold = 1.0 - uDirtCoverage;
-    return smoothstep(threshold - uDirtSoftness, threshold + uDirtSoftness, n);
+    return sampleDirtMask(worldXZ);
+  }
+  
+  float _gmFbm(vec2 p) {
+    // Map the FBM coordinate space to world space for texture lookup.
+    vec2 worldXZ = p / uDirtScale;
+    return samplePatchMask(worldXZ);
   }
 `;

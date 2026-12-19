@@ -51,6 +51,9 @@ export interface BladeUniforms {
   uRockFalloff: THREE.IUniform<number>;
   uRocks: THREE.IUniform<THREE.Vector4[]>;
   uRockCount: THREE.IUniform<number>;
+  // Pre-baked noise textures from Rust.
+  uDirtMask: THREE.IUniform<THREE.DataTexture | null>;
+  uPatchMask: THREE.IUniform<THREE.DataTexture | null>;
 }
 
 /** Half-width of the blade at normalized height t. Tapers to a point at the tip. */

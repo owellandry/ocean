@@ -1,9 +1,9 @@
 import type { TerrainCameraMode, TerrainRendererPort } from '@/features/terrain';
 
-export function mountOceanScreen(
+export async function mountOceanScreen(
   root: HTMLElement,
   terrainRenderer: TerrainRendererPort,
-): () => void {
+): Promise<() => void> {
   root.innerHTML = `
     <main class="relative h-screen w-full overflow-hidden bg-[#c6ded2] font-sans text-slate-900">
       <canvas
@@ -86,7 +86,7 @@ export function mountOceanScreen(
     throw new Error('No se pudo construir la interfaz de Ocean.');
   }
 
-  const disposeRenderer = terrainRenderer.mount(canvas);
+  const disposeRenderer = await terrainRenderer.mount(canvas);
   let cameraMode: TerrainCameraMode = 'third-person';
   let previousFocus: HTMLElement | null = null;
   terrainRenderer.setCameraMode(cameraMode);

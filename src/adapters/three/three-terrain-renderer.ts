@@ -8,6 +8,7 @@ import {
 } from '@/features/terrain';
 import { makeBladeGeometry, makeBladeMaterial, type BladeUniforms } from '@/adapters/three/materials/bladeMaterial';
 import { makeGroundMaterial, type GroundUniforms } from '@/adapters/three/materials/groundMaterial';
+import { generateTerrain, type TerrainData } from '@/adapters/tauri/terrain-client';
 
 interface GrassField {
   mesh: THREE.InstancedMesh;
@@ -25,7 +26,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     this.applyCameraMode?.(mode);
   }
 
-  mount(canvas: HTMLCanvasElement): () => void {
+  async mount(canvas: HTMLCanvasElement): Promise<() => void> {
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -78,8 +79,6 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.update();
 
-    const random = createRandom(0x0cea71);
-
     // ── Shared uniforms (blades + ground read from the same bag) ─────────────
     const u: BladeUniforms & GroundUniforms = {
       uTime: { value: 0 },
@@ -100,7 +99,6 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
       uPatchLush: { value: new THREE.Color('#6f9a2a') },
       uPatchDry: { value: new THREE.Color('#b8a94e') },
-      // Keep grass albedo spatially uniform; lighting and shadows come from the sun.
       uPatchStrength: { value: 0.0 },
       uPatchScale: { value: 0.15 },
       uPatchBias: { value: 1.6 },
@@ -143,6 +141,10 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       uGndGrainStrength: { value: 0.95 },
       uGndReliefScale: { value: 0.5 },
       uGndReliefStrength: { value: 0.0 },
+
+      // Pre-baked noise textures from Rust.
+      uDirtMask: { value: null },
+      uPatchMask: { value: null },
     };
 
     const sunPosition = sunlight.getWorldPosition(new THREE.Vector3());
@@ -151,55 +153,49 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     u.uSunColor.value.copy(sunlight.color).multiplyScalar(sunlight.intensity);
 
     // ── Ground ───────────────────────────────────────────────────────────────
-    const groundGeo = createGroundGeometry(random);
+    const groundGeo = createGroundGeometry();
     const groundMat = makeGroundMaterial(u, new THREE.Color('#4f7c13'));
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.receiveShadow = true;
     scene.add(ground);
 
-    // ── Grass ────────────────────────────────────────────────────────────────
+    // ── Load terrain data from Rust ──────────────────────────────────────────
+    let terrainData: TerrainData;
+    try {
+      terrainData = await generateTerrain({
+        size: TERRAIN_CONFIG.size,
+        grassCount: TERRAIN_CONFIG.grassTufts,
+        grassMinWidth: TERRAIN_SCALE.grassMinWidthMeters * worldUnitsPerMeter,
+        grassMaxWidth: TERRAIN_SCALE.grassMaxWidthMeters * worldUnitsPerMeter,
+        grassMinHeight: TERRAIN_SCALE.grassMinHeightMeters * worldUnitsPerMeter,
+        grassMaxHeight: TERRAIN_SCALE.grassMaxHeightMeters * worldUnitsPerMeter,
+        seed: 0x0cea71,
+      });
+    } catch (error) {
+      console.warn('Tauri not available, using fallback generation:', error);
+      terrainData = createFallbackTerrainData(worldUnitsPerMeter);
+    }
+
+    // ── Create noise textures from baked data ────────────────────────────────
+    const dirtTexture = createNoiseTexture(terrainData.dirt_mask);
+    const patchTexture = createNoiseTexture(terrainData.patch_mask);
+    u.uDirtMask.value = dirtTexture;
+    u.uPatchMask.value = patchTexture;
+
+    // ── Grass with pre-computed instances ────────────────────────────────────
     const bladeGeo = makeBladeGeometry(3);
     const bladeMat = makeBladeMaterial(u);
 
-    const { size, grassTufts } = TERRAIN_CONFIG;
-    const mesh = new THREE.InstancedMesh(bladeGeo, bladeMat, grassTufts);
-
-    const columns = Math.ceil(Math.sqrt(grassTufts));
-    const spacing = size / columns;
-    const halfSize = size / 2;
-    const position = new THREE.Vector3();
-    const rotation = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
+    const mesh = new THREE.InstancedMesh(bladeGeo, bladeMat, terrainData.instance_count);
     const matrix = new THREE.Matrix4();
-    const up = new THREE.Vector3(0, 1, 0);
-    let instance = 0;
 
-    for (let row = 0; row < columns && instance < grassTufts; row += 1) {
-      for (let column = 0; column < columns && instance < grassTufts; column += 1) {
-        const x = -halfSize + (column + 0.5 + (random() - 0.5) * 0.6) * spacing;
-        const z = -halfSize + (row + 0.5 + (random() - 0.5) * 0.6) * spacing;
-        position.set(x, 0, z);
-        rotation.setFromAxisAngle(up, random() * Math.PI * 2);
-        const width =
-          (TERRAIN_SCALE.grassMinWidthMeters +
-            random() * (TERRAIN_SCALE.grassMaxWidthMeters - TERRAIN_SCALE.grassMinWidthMeters)) *
-          worldUnitsPerMeter;
-        const length =
-          (TERRAIN_SCALE.grassMinHeightMeters +
-            random() *
-              (TERRAIN_SCALE.grassMaxHeightMeters - TERRAIN_SCALE.grassMinHeightMeters)) *
-          worldUnitsPerMeter;
-        scale.set(width, length, width);
-        matrix.compose(position, rotation, scale);
-        mesh.setMatrixAt(instance, matrix);
-        instance += 1;
-      }
+    for (let i = 0; i < terrainData.instance_count; i++) {
+      const instance = terrainData.grass_instances[i];
+      matrix.fromArray(instance.matrix);
+      mesh.setMatrixAt(i, matrix);
     }
 
-    mesh.count = instance;
     mesh.instanceMatrix.needsUpdate = true;
-    // The shared dirt mask controls where grass thins out. Avoid dense grass
-    // casting onto itself; self-shadowing 400k tufts creates false dark bands.
     mesh.castShadow = false;
     mesh.receiveShadow = true;
     scene.add(mesh);
@@ -284,41 +280,80 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       mesh.material.dispose();
       character.geometry.dispose();
       character.material.dispose();
+      dirtTexture.dispose();
+      patchTexture.dispose();
       renderer.dispose();
       if (this.applyCameraMode === applyCameraMode) this.applyCameraMode = null;
     };
   }
 }
 
-function createGroundGeometry(random: () => number): THREE.BufferGeometry {
+function createGroundGeometry(): THREE.BufferGeometry {
   const { size, groundSegments } = TERRAIN_CONFIG;
-  const indexed = new THREE.PlaneGeometry(size, size, groundSegments, groundSegments);
-  const geometry = indexed.toNonIndexed();
-  indexed.dispose();
-
-  const palette = ['#b2c486', '#bdca8b', '#a8bd7d', '#c4c98c'].map(
-    (color) => new THREE.Color(color),
-  );
-  const colors = new Float32Array(geometry.getAttribute('position').count * 3);
-  const cells = groundSegments * groundSegments;
-
-  for (let cell = 0; cell < cells; cell += 1) {
-    const color = palette[Math.floor(random() * palette.length)]
-      .clone()
-      .multiplyScalar(0.94 + random() * 0.12);
-    const firstVertex = cell * 6;
-
-    for (let vertex = firstVertex; vertex < firstVertex + 6; vertex += 1) {
-      colors[vertex * 3] = color.r;
-      colors[vertex * 3 + 1] = color.g;
-      colors[vertex * 3 + 2] = color.b;
-    }
-  }
-
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const geometry = new THREE.PlaneGeometry(size, size, groundSegments, groundSegments);
   geometry.rotateX(-Math.PI / 2);
   geometry.computeVertexNormals();
   return geometry;
+}
+
+function createNoiseTexture(data: number[]): THREE.DataTexture {
+  const size = 256;
+  const rgba = new Uint8Array(data.length);
+  for (let i = 0; i < data.length; i++) {
+    rgba[i] = data[i];
+  }
+  const texture = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat);
+  texture.needsUpdate = true;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  return texture;
+}
+
+function createFallbackTerrainData(worldUnitsPerMeter: number): TerrainData {
+  // Fallback when Tauri is not available (e.g., in browser during dev).
+  const random = createRandom(0x0cea71);
+  const { size, grassTufts } = TERRAIN_CONFIG;
+  const grass_instances: { matrix: number[] }[] = [];
+
+  const columns = Math.ceil(Math.sqrt(grassTufts));
+  const spacing = size / columns;
+  const halfSize = size / 2;
+
+  for (let row = 0; row < columns && grass_instances.length < grassTufts; row++) {
+    for (let column = 0; column < columns && grass_instances.length < grassTufts; column++) {
+      const x = -halfSize + (column + 0.5 + (random() - 0.5) * 0.6) * spacing;
+      const z = -halfSize + (row + 0.5 + (random() - 0.5) * 0.6) * spacing;
+      const angle = random() * Math.PI * 2;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const width =
+        (TERRAIN_SCALE.grassMinWidthMeters +
+          random() * (TERRAIN_SCALE.grassMaxWidthMeters - TERRAIN_SCALE.grassMinWidthMeters)) *
+        worldUnitsPerMeter;
+      const height =
+        (TERRAIN_SCALE.grassMinHeightMeters +
+          random() * (TERRAIN_SCALE.grassMaxHeightMeters - TERRAIN_SCALE.grassMinHeightMeters)) *
+        worldUnitsPerMeter;
+
+      grass_instances.push({
+        matrix: [
+          cos * width, 0, -sin * width, 0,
+          0, height, 0, 0,
+          sin * width, 0, cos * width, 0,
+          x, 0, z, 1,
+        ],
+      });
+    }
+  }
+
+  return {
+    grass_instances,
+    instance_count: grass_instances.length,
+    dirt_mask: new Array(256 * 256 * 4).fill(128),
+    patch_mask: new Array(256 * 256 * 4).fill(128),
+  };
 }
 
 function createRandom(seed: number): () => number {

@@ -18,6 +18,6 @@ export const TERRAIN_SCALE = {
 export type TerrainCameraMode = 'first-person' | 'third-person';
 
 export interface TerrainRendererPort {
-  mount(canvas: HTMLCanvasElement): () => void;
+  mount(canvas: HTMLCanvasElement): Promise<() => void>;
   setCameraMode(mode: TerrainCameraMode): void;
 }

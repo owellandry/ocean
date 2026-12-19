@@ -13,6 +13,8 @@ export interface GroundUniforms {
   uGndGrainStrength: THREE.IUniform<number>;
   uGndReliefScale: THREE.IUniform<number>;
   uGndReliefStrength: THREE.IUniform<number>;
+  uDirtMask: THREE.IUniform<THREE.DataTexture | null>;
+  uPatchMask: THREE.IUniform<THREE.DataTexture | null>;
 }
 
 export function makeGroundMaterial(
@@ -120,11 +122,11 @@ export function makeGroundMaterial(
       if ( uGndReliefStrength > 0.001 ) {
         vec2  _rp = vGndXZ * uGndReliefScale;
         float _e  = 0.5;
-        float _hL = _gmFbm( _rp - vec2( _e, 0.0 ) );
-        float _hR = _gmFbm( _rp + vec2( _e, 0.0 ) );
-        float _hD = _gmFbm( _rp - vec2( 0.0, _e ) );
-        float _hU = _gmFbm( _rp + vec2( 0.0, _e ) );
-        vec3  _wn = normalize( vec3( -( _hR - _hL ), 1.0, -( _hU - _hD ) )
+        float _hL = samplePatchMask(_rp - vec2(_e, 0.0));
+        float _hR = samplePatchMask(_rp + vec2(_e, 0.0));
+        float _hD = samplePatchMask(_rp - vec2(0.0, _e));
+        float _hU = samplePatchMask(_rp + vec2(0.0, _e));
+        vec3  _wn = normalize( vec3( -(_hR - _hL), 1.0, -(_hU - _hD) )
                              * vec3( uGndReliefStrength, 1.0, uGndReliefStrength ) );
         normal = normalize( mat3( viewMatrix ) * _wn );
       }`,
@@ -132,16 +134,16 @@ export function makeGroundMaterial(
 
     shader.fragmentShader = shader.fragmentShader.replace(
       'vec4 diffuseColor = vec4( diffuse, opacity );',
-      `float _dirt = groundDirt( vGndXZ );
+      `float _dirt = sampleDirtMask( vGndXZ );
 
-      float _pt = pow( clamp( _gmFbm( vGndXZ * uPatchScale ), 0.0, 1.0 ), uPatchBias );
+      float _pt = pow( clamp( samplePatchMask( vGndXZ * uPatchScale ), 0.0, 1.0 ), uPatchBias );
       vec3 _grassTint = mix( uGrassBottom, mix( uPatchLush, uPatchDry, _pt ), uPatchStrength );
 
       vec3 _gndCol = mix( diffuse, _grassTint * uBrightness, uTintFloor );
       _gndCol = mix( _gndCol, uDirtColor * uBrightness, _dirt );
 
-      float _var   = _gmFbm( vGndXZ * uGndVarScale )   - 0.5;
-      float _grain = _gmFbm( vGndXZ * uGndGrainScale ) - 0.5;
+      float _var   = samplePatchMask( vGndXZ * uGndVarScale )   - 0.5;
+      float _grain = samplePatchMask( vGndXZ * uGndGrainScale ) - 0.5;
       vec3  _varCol = uGndVarColor * uBrightness;
       _gndCol += ( _varCol - _gndCol ) * _var   * uGndVarStrength   * _dirt;
       _gndCol += ( _varCol - _gndCol ) * _grain * uGndGrainStrength * _dirt;
