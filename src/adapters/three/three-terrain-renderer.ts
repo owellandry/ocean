@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   TERRAIN_CONFIG,
+  TERRAIN_SCALE,
   type TerrainCameraMode,
   type TerrainRendererPort,
 } from '@/features/terrain';
@@ -60,16 +61,19 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     scene.add(sunlight);
     scene.add(sunlight.target);
 
-    const characterHeight = 10;
-    const characterRadius = 1.2;
+    const worldUnitsPerMeter = TERRAIN_SCALE.worldUnitsPerMeter;
+    const characterHeight = TERRAIN_SCALE.characterHeightMeters * worldUnitsPerMeter;
+    const characterRadius = TERRAIN_SCALE.characterRadiusMeters * worldUnitsPerMeter;
+    const thirdPersonCameraHeight = characterHeight * 1.4;
+    const thirdPersonCameraDistance = characterHeight * 2.8;
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 900);
-    camera.position.set(0, 14, 28);
+    camera.position.set(0, thirdPersonCameraHeight, thirdPersonCameraDistance);
 
     const controls = new OrbitControls(camera, canvas);
     controls.target.set(0, characterHeight * 0.48, 0);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.minDistance = 6;
+    controls.minDistance = characterHeight * 0.75;
     controls.maxDistance = 430;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.update();
@@ -108,7 +112,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
       uDirtColor: { value: new THREE.Color('#ac956c') },
       uDirtScale: { value: 0.4 },
-      uDirtCoverage: { value: 0.41 },
+      uDirtCoverage: { value: 0.08 },
       uDirtSoftness: { value: 0.06 },
       uDirtWarp: { value: 0.2 },
       uDirtCut: { value: 1.0 },
@@ -176,8 +180,15 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
         const z = -halfSize + (row + 0.5 + (random() - 0.5) * 0.6) * spacing;
         position.set(x, 0, z);
         rotation.setFromAxisAngle(up, random() * Math.PI * 2);
-        const width = 1.4 + random() * 1.4;
-        const length = 4.0 + random() * 4.8;
+        const width =
+          (TERRAIN_SCALE.grassMinWidthMeters +
+            random() * (TERRAIN_SCALE.grassMaxWidthMeters - TERRAIN_SCALE.grassMinWidthMeters)) *
+          worldUnitsPerMeter;
+        const length =
+          (TERRAIN_SCALE.grassMinHeightMeters +
+            random() *
+              (TERRAIN_SCALE.grassMaxHeightMeters - TERRAIN_SCALE.grassMinHeightMeters)) *
+          worldUnitsPerMeter;
         scale.set(width, length, width);
         matrix.compose(position, rotation, scale);
         mesh.setMatrixAt(instance, matrix);
@@ -218,7 +229,11 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       character.visible = true;
       controls.enabled = true;
       controls.target.set(character.position.x, characterHeight * 0.48, character.position.z);
-      camera.position.set(character.position.x, characterHeight + 4, character.position.z + 28);
+      camera.position.set(
+        character.position.x,
+        thirdPersonCameraHeight,
+        character.position.z + thirdPersonCameraDistance,
+      );
       controls.update();
     };
     this.applyCameraMode = applyCameraMode;

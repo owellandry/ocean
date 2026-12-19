@@ -12,6 +12,7 @@ Estas reglas aplican a todo el repositorio y son la fuente de verdad para cualqu
 ## Stack y herramientas
 - Usa Bun exclusivamente: `bun install --frozen-lockfile`, `bun run <script>` y `bunx <tool>`.
 - Mantén `bun.lock`; no añadas ni regeneres `package-lock.json`. No uses npm, npx, Yarn ni pnpm.
+- El juego web usa TypeScript, DOM nativo y Three.js; no uses React para la aplicación.
 - Los comandos `beforeDevCommand` y `beforeBuildCommand` de Tauri deben invocar scripts con Bun.
 - Añade dependencias solo cuando una funcionalidad concreta las necesite; evalúa alternativas mantenidas y compatibles antes de instalarlas con Bun.
 - Three.js es el motor 3D actual. Mantén su uso bajo `src/adapters/three/`; no añadas otra integración gráfica salvo que resuelva una necesidad concreta.
@@ -20,25 +21,25 @@ Estas reglas aplican a todo el repositorio y son la fuente de verdad para cualqu
 
 ## Arquitectura hexagonal
 - Mantén la dirección de dependencias: presentación → aplicación → dominio. Los adaptadores implementan puertos de aplicación.
-- El dominio no depende de React, Tauri, red, sistema de archivos ni detalles de infraestructura.
-- La aplicación contiene casos de uso y puertos; los adaptadores traducen entre esos puertos y React, Tauri o el sistema operativo.
+- El dominio no depende del navegador, Tauri, red, sistema de archivos ni detalles de infraestructura.
+- La aplicación contiene casos de uso y puertos; los adaptadores traducen entre esos puertos y el navegador, Tauri o el sistema operativo.
 - Inyecta los adaptadores desde los puntos de composición; no los construyas dentro de casos de uso.
 - Mantén módulos pequeños, cohesivos y con una API pública explícita. No importes internals de otro módulo.
 - Usa obligatoriamente el alias `@/` para todo import entre carpetas; no uses `../` ni `../../` para cruzar directorios. Reserva `./` para archivos hermanos en la misma carpeta.
 - Mantén el alias `@/` sincronizado en TypeScript y Vite.
 
 ## Arranque y rutas
-- `src/main.tsx` solo monta React y carga los estilos globales. `src/App.tsx` solo compone dependencias y el árbol de rutas.
+- `src/main.ts` compone `mountOceanScreen`, el renderer Three.js y los estilos globales; mantiene la lógica de juego en sus módulos.
+- La interfaz web se construye con DOM nativo desde `src/presentation/`; no reintroduzcas React como runtime.
 - `src-tauri/src/main.rs` solo declara módulos y delega el arranque a `adapters::tauri`.
 - No pongas lógica de negocio, estado de pantalla ni comandos Tauri en esos puntos de arranque.
-- Cuando exista navegación, mantenla en `src/presentation/routes/`: `public-routes.tsx` para rutas públicas, `private-routes.tsx` para rutas autenticadas e `index.ts` para componerlas. No pongas rutas en `App.tsx`.
+- Cuando exista navegación, mantenla en `src/presentation/routes/` y compónla desde `src/main.ts`.
 - No crees rutas, guards ni dependencias de routing vacías antes de que exista navegación real.
 
 ## Módulos de funcionalidad
 - Organiza cada funcionalidad verticalmente en `src/features/<feature>/`; no repartas su lógica por carpetas globales.
 - Cada módulo expone su API desde `index.ts`; importa internals dentro del módulo y exporta solo lo que otros módulos necesitan.
-- Separa responsabilidades con `<feature>.logic.ts` (casos de uso, estado y coordinación), `<feature>.visual.tsx` (UI y Tailwind, recibe datos y callbacks) y `<feature>.shared.ts` (tipos, constantes y helpers privados del módulo).
-- Si un helper compartido contiene JSX, usa extensión `.tsx`. No mezcles lógica de negocio en componentes visuales.
+- Separa responsabilidades con `<feature>.logic.ts` (casos de uso, estado y coordinación), `<feature>.visual.ts` (DOM y Tailwind, recibe datos y callbacks) y `<feature>.shared.ts` (tipos, constantes y helpers privados del módulo).
 - Lo compartido solo dentro de una funcionalidad permanece en ella. Lo reutilizado entre funcionalidades va en `src/shared/`, separado en `ui/`, `application/` o `domain/` según su responsabilidad.
 - Comparte componentes visuales de aplicación desde `src/shared/ui/`; no confundas esos componentes con helpers privados de una funcionalidad.
 - Otro módulo solo consume la API de `index.ts`, nunca rutas internas como `features/login/login.logic`.

@@ -16,12 +16,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2",
-    "@types/react": "^18",
-    "@types/react-dom": "^18",
     "@types/three": "^0.187.0",
-    "@vitejs/plugin-react": "^4",
-    "react": "^18",
-    "react-dom": "^18",
     "tailwindcss": "^4.3.5",
     "typescript": "^5",
     "vite": "^5"
