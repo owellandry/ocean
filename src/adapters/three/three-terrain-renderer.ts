@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { TERRAIN_CONFIG, type TerrainRendererPort } from '@/features/terrain';
+import {
+  TERRAIN_CONFIG,
+  type TerrainCameraMode,
+  type TerrainRendererPort,
+} from '@/features/terrain';
 import { makeBladeGeometry, makeBladeMaterial, type BladeUniforms } from '@/adapters/three/materials/bladeMaterial';
 import { makeGroundMaterial, type GroundUniforms } from '@/adapters/three/materials/groundMaterial';
 
@@ -12,6 +16,14 @@ interface GrassField {
 }
 
 export class ThreeTerrainRenderer implements TerrainRendererPort {
+  private cameraMode: TerrainCameraMode = 'third-person';
+  private applyCameraMode: ((mode: TerrainCameraMode) => void) | null = null;
+
+  setCameraMode(mode: TerrainCameraMode): void {
+    this.cameraMode = mode;
+    this.applyCameraMode?.(mode);
+  }
+
   mount(canvas: HTMLCanvasElement): () => void {
     const renderer = new THREE.WebGLRenderer({
       canvas,
@@ -48,14 +60,16 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     scene.add(sunlight);
     scene.add(sunlight.target);
 
+    const characterHeight = 10;
+    const characterRadius = 1.2;
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 900);
-    camera.position.set(0, 90, 140);
+    camera.position.set(0, 14, 28);
 
     const controls = new OrbitControls(camera, canvas);
-    controls.target.set(0, 0, 0);
+    controls.target.set(0, characterHeight * 0.48, 0);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.minDistance = 12;
+    controls.minDistance = 6;
     controls.maxDistance = 430;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.update();
@@ -179,6 +193,37 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     mesh.receiveShadow = true;
     scene.add(mesh);
 
+    const character = new THREE.Mesh(
+      new THREE.CapsuleGeometry(characterRadius, characterHeight - characterRadius * 2, 5, 10),
+      new THREE.MeshLambertMaterial({ color: '#e7a34a' }),
+    );
+    character.position.set(0, characterHeight / 2, 0);
+    character.castShadow = true;
+    character.receiveShadow = true;
+    scene.add(character);
+
+    let activeCameraMode: TerrainCameraMode = this.cameraMode;
+    const applyCameraMode = (mode: TerrainCameraMode) => {
+      activeCameraMode = mode;
+
+      if (mode === 'first-person') {
+        const eyeHeight = characterHeight * 0.86;
+        character.visible = false;
+        controls.enabled = false;
+        camera.position.set(character.position.x, eyeHeight, character.position.z);
+        camera.lookAt(character.position.x, eyeHeight, character.position.z - 20);
+        return;
+      }
+
+      character.visible = true;
+      controls.enabled = true;
+      controls.target.set(character.position.x, characterHeight * 0.48, character.position.z);
+      camera.position.set(character.position.x, characterHeight + 4, character.position.z + 28);
+      controls.update();
+    };
+    this.applyCameraMode = applyCameraMode;
+    applyCameraMode(this.cameraMode);
+
     const grass: GrassField = {
       mesh,
       material: bladeMat,
@@ -203,7 +248,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     let animationFrame = 0;
     const animate = (time: number) => {
       animationFrame = window.requestAnimationFrame(animate);
-      controls.update();
+      if (activeCameraMode === 'third-person') controls.update();
 
       const t = (time - startTime) / 1000;
       grass.updateWind(t);
@@ -222,7 +267,10 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       bladeMat.dispose();
       mesh.geometry.dispose();
       mesh.material.dispose();
+      character.geometry.dispose();
+      character.material.dispose();
       renderer.dispose();
+      if (this.applyCameraMode === applyCameraMode) this.applyCameraMode = null;
     };
   }
 }
