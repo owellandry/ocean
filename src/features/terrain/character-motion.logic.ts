@@ -34,6 +34,7 @@ export interface MotionTuning {
   jumpSpeed: number;
   /** Capsule center when the feet rest on the ground. */
   groundY: number;
+  groundHeightAt?: (x: number, z: number) => number;
   minX: number;
   maxX: number;
   minZ: number;
@@ -88,6 +89,7 @@ export function stepCharacter(state: CharacterMotion, input: MotionInput, tuning
 
   x = clamp(x, tuning.minX, tuning.maxX);
   z = clamp(z, tuning.minZ, tuning.maxZ);
+  const groundY = tuning.groundY + (tuning.groundHeightAt?.(x, z) ?? 0);
 
   if (input.jump && grounded) {
     velocityY = tuning.jumpSpeed;
@@ -97,8 +99,8 @@ export function stepCharacter(state: CharacterMotion, input: MotionInput, tuning
   velocityY -= tuning.gravity * dt;
   y += velocityY * dt;
 
-  if (y <= tuning.groundY) {
-    y = tuning.groundY;
+  if (y <= groundY) {
+    y = groundY;
     velocityY = 0;
     grounded = true;
   }

@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { TERRAIN_CONFIG, TERRAIN_SCALE } from '@/features/terrain';
+import {
+  TERRAIN_CONFIG,
+  TERRAIN_SCALE,
+  grassPatchScoreAt,
+  terrainHeightAt,
+} from '@/features/terrain';
 import { makeGroundMaterial, type GroundUniforms } from '@/adapters/three/materials/groundMaterial';
 import { makeSkyDome } from '@/adapters/three/sky';
 import type { BladeUniforms } from '@/adapters/three/materials/bladeMaterial';
@@ -42,24 +47,29 @@ export function createTerrainScene(canvas: HTMLCanvasElement): TerrainScene {
   const scene = new THREE.Scene();
   const fogColor = new THREE.Color('#c6ded2');
   scene.background = fogColor;
-  scene.fog = new THREE.Fog(fogColor, 130, 420);
+  scene.fog = new THREE.Fog(fogColor, TERRAIN_CONFIG.size * 0.4, TERRAIN_CONFIG.size * 1.2);
 
   const hemisphere = new THREE.HemisphereLight('#dff1ff', '#7c8f4a', 0.5);
   scene.add(hemisphere);
   const sky = makeSkyDome(fogColor, new THREE.Color('#89b5c6'));
   scene.add(sky);
 
+  const halfMap = TERRAIN_CONFIG.size / 2;
   const sunlight = new THREE.DirectionalLight('#fff3d6', 3.0);
-  sunlight.position.set(-90, 150, 70);
+  sunlight.position.set(
+    -TERRAIN_CONFIG.size * 0.18,
+    TERRAIN_CONFIG.size * 0.3,
+    TERRAIN_CONFIG.size * 0.14,
+  );
   sunlight.castShadow = true;
   sunlight.shadow.mapSize.width = 2048;
   sunlight.shadow.mapSize.height = 2048;
   sunlight.shadow.camera.near = 0.5;
-  sunlight.shadow.camera.far = 500;
-  sunlight.shadow.camera.left = -250;
-  sunlight.shadow.camera.right = 250;
-  sunlight.shadow.camera.top = 250;
-  sunlight.shadow.camera.bottom = -250;
+  sunlight.shadow.camera.far = TERRAIN_CONFIG.size * 1.5;
+  sunlight.shadow.camera.left = -halfMap;
+  sunlight.shadow.camera.right = halfMap;
+  sunlight.shadow.camera.top = halfMap;
+  sunlight.shadow.camera.bottom = -halfMap;
   sunlight.shadow.bias = -0.0005;
   scene.add(sunlight);
   scene.add(sunlight.target);
@@ -67,8 +77,12 @@ export function createTerrainScene(canvas: HTMLCanvasElement): TerrainScene {
   const worldUnitsPerMeter = TERRAIN_SCALE.worldUnitsPerMeter;
   const characterHeight = TERRAIN_SCALE.characterHeightMeters * worldUnitsPerMeter;
   const characterRadius = TERRAIN_SCALE.characterRadiusMeters * worldUnitsPerMeter;
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 900);
-  camera.position.set(0, characterHeight * 0.86, 0);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, TERRAIN_CONFIG.size * 1.35);
+  camera.position.set(
+    TERRAIN_CONFIG.spawnX,
+    characterHeight * 0.86 + terrainHeightAt(TERRAIN_CONFIG.spawnX, TERRAIN_CONFIG.spawnZ),
+    TERRAIN_CONFIG.spawnZ,
+  );
   camera.rotation.order = 'YXZ';
 
   const uniforms: TerrainUniforms = {
@@ -116,8 +130,8 @@ export function createTerrainScene(canvas: HTMLCanvasElement): TerrainScene {
     uRockFalloff: { value: 0.35 },
     uRocks: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
     uRockCount: { value: 0 },
-    uTintFloor: { value: 1 },
-    uFlatFloorNormal: { value: 1 },
+    uTintFloor: { value: 0 },
+    uFlatFloorNormal: { value: 0 },
     uGndVarColor: { value: new THREE.Color('#c4a77d') },
     uGndVarScale: { value: 1.24 },
     uGndVarStrength: { value: 0.9 },
@@ -135,7 +149,7 @@ export function createTerrainScene(canvas: HTMLCanvasElement): TerrainScene {
   uniforms.uSunColor.value.copy(sunlight.color).multiplyScalar(sunlight.intensity);
 
   const groundGeometry = createGroundGeometry();
-  const groundMaterial = makeGroundMaterial(uniforms, new THREE.Color('#4f7c13'));
+  const groundMaterial = makeGroundMaterial(uniforms, new THREE.Color('#ffffff'));
   const ground = new THREE.Mesh(groundGeometry, groundMaterial);
   ground.receiveShadow = true;
   ground.renderOrder = 1;
@@ -175,8 +189,44 @@ export function createTerrainScene(canvas: HTMLCanvasElement): TerrainScene {
 
 function createGroundGeometry(): THREE.BufferGeometry {
   const { size, groundSegments } = TERRAIN_CONFIG;
-  const geometry = new THREE.PlaneGeometry(size, size, groundSegments, groundSegments);
-  geometry.rotateX(-Math.PI / 2);
+  const indexedGeometry = new THREE.PlaneGeometry(size, size, groundSegments, groundSegments);
+  indexedGeometry.rotateX(-Math.PI / 2);
+  const indexedPositions = indexedGeometry.getAttribute('position');
+  const patchScores = new Float32Array(indexedPositions.count);
+  for (let index = 0; index < indexedPositions.count; index += 1) {
+    const x = indexedPositions.getX(index);
+    const z = indexedPositions.getZ(index);
+    indexedPositions.setY(index, terrainHeightAt(x, z));
+    patchScores[index] = grassPatchScoreAt(x, z);
+  }
+  indexedGeometry.setAttribute('grassPatchScore', new THREE.BufferAttribute(patchScores, 1));
+  indexedPositions.needsUpdate = true;
+
+  const geometry = indexedGeometry.toNonIndexed();
+  indexedGeometry.dispose();
+  const positions = geometry.getAttribute('position');
+  const grassPatchScores = geometry.getAttribute('grassPatchScore');
+  const colors = new Float32Array(positions.count * 3);
+  const basin = new THREE.Color('#98815d');
+  const shore = new THREE.Color('#777644');
+  const bareGround = new THREE.Color('#9c8b69');
+  const meadow = new THREE.Color('#527a25');
+  const color = new THREE.Color();
+  for (let index = 0; index < positions.count; index += 1) {
+    const height = positions.getY(index);
+    const patchScore = grassPatchScores.getX(index);
+    if (height < 0) color.copy(basin).lerp(shore, smoothstep(-10, 0, height));
+    else if (height < 10) color.copy(shore).lerp(bareGround, smoothstep(0, 10, height));
+    else color.copy(bareGround).lerp(meadow, smoothstep(0.5, 0.68, patchScore));
+    color.toArray(colors, index * 3);
+  }
+  geometry.deleteAttribute('grassPatchScore');
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
   return geometry;
+}
+
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  const t = THREE.MathUtils.clamp((value - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
 }

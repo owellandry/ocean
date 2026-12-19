@@ -1,7 +1,11 @@
 import * as THREE from 'three';
+import { isTauri } from '@tauri-apps/api/core';
 import {
   TERRAIN_CONFIG,
   TERRAIN_SCALE,
+  LAGOON_CONFIG,
+  conformGrassSectorToTerrain,
+  terrainHeightAt,
   generateGrassSector,
   grassSpacing,
   sortGrassCellsByDistance,
@@ -11,7 +15,10 @@ import {
   type MotionTuning,
   type TerrainRendererPort,
 } from '@/features/terrain';
-import { generateTerrain } from '@/adapters/tauri/terrain-client';
+import {
+  generateGrassSectorWithRust,
+  generateTerrain,
+} from '@/adapters/tauri/terrain-client';
 import {
   createGrassSectorWorker,
   GrassSectorStreamer,
@@ -48,6 +55,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     // ── Load ground masks and the active grass sectors ──────────────────────
     const grassRequest = createGrassRequest(worldUnitsPerMeter);
     let grassWorker = createGrassSectorWorker();
+    let nativeSectorGenerator = isTauri() ? generateGrassSectorWithRust : undefined;
     let dirtMask: Uint8Array;
     let patchMask: Uint8Array;
     try {
@@ -62,20 +70,38 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     }
 
     const visibility = new GrassSectorVisibility(grassRequest);
-    const initialCells = visibility.cellsInView(0, 0, camera);
-    sortGrassCellsByDistance(initialCells, 0, 0, grassRequest.hexSide);
+    const initialCells = visibility.cellsInView(TERRAIN_CONFIG.spawnX, TERRAIN_CONFIG.spawnZ, camera);
+    sortGrassCellsByDistance(initialCells, TERRAIN_CONFIG.spawnX, TERRAIN_CONFIG.spawnZ, grassRequest.hexSide);
     let sectors: GrassSector[];
-    if (grassWorker) {
+    const generateWithRust = nativeSectorGenerator;
+    if (generateWithRust) {
       try {
-        sectors = await generateGrassSectorsInWorker(grassWorker, grassRequest, initialCells);
+        const generated = await Promise.all(
+          initialCells.map((cell) => generateWithRust(grassRequest, cell.q, cell.r)),
+        );
+        sectors = generated.filter((sector): sector is GrassSector => sector !== null);
       } catch (error) {
-        console.warn('No se pudieron generar los sectores iniciales en el worker:', error);
-        grassWorker.terminate();
-        grassWorker = null;
-        sectors = generateGrassSectorsForCells(grassRequest, initialCells);
+        console.warn('No se pudieron generar los sectores iniciales en Rust; se usará el worker:', error);
+        nativeSectorGenerator = undefined;
+        sectors = [];
       }
     } else {
-      sectors = generateGrassSectorsForCells(grassRequest, initialCells);
+      sectors = [];
+    }
+
+    if (!nativeSectorGenerator) {
+      if (grassWorker) {
+        try {
+          sectors = await generateGrassSectorsInWorker(grassWorker, grassRequest, initialCells);
+        } catch (error) {
+          console.warn('No se pudieron generar los sectores iniciales en el worker:', error);
+          grassWorker.terminate();
+          grassWorker = null;
+          sectors = generateGrassSectorsForCells(grassRequest, initialCells);
+        }
+      } else {
+        sectors = generateGrassSectorsForCells(grassRequest, initialCells);
+      }
     }
 
     // ── Create noise textures from baked data ────────────────────────────────
@@ -85,7 +111,16 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     u.uPatchMask.value = patchTexture;
 
     // ── One instanced mesh per active hex, with geometry/material LODs ───────
-    const grassStreamer = new GrassSectorStreamer(scene, u, grassRequest, dirtMask, sectors, grassWorker, visibility);
+    const grassStreamer = new GrassSectorStreamer(
+      scene,
+      u,
+      grassRequest,
+      dirtMask,
+      sectors,
+      grassWorker,
+      visibility,
+      nativeSectorGenerator,
+    );
     const grassMeshes = grassStreamer.meshes;
 
     const halfMap = TERRAIN_CONFIG.size / 2 - characterRadius;
@@ -98,12 +133,15 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       maxX: halfMap,
       minZ: -halfMap,
       maxZ: halfMap,
+      groundHeightAt: terrainHeightAt,
     };
     const playerController = new TerrainPlayerController({
       canvas,
       camera,
       characterHeight,
       motionTuning,
+      spawnX: TERRAIN_CONFIG.spawnX,
+      spawnZ: TERRAIN_CONFIG.spawnZ,
     });
 
     const updateWind = (time: number) => {
@@ -210,6 +248,12 @@ function createGrassRequest(worldUnitsPerMeter: number): GrassSectorRequest {
     maxWidth: TERRAIN_SCALE.grassMaxWidthMeters * worldUnitsPerMeter,
     minHeight: TERRAIN_SCALE.grassMinHeightMeters * worldUnitsPerMeter,
     maxHeight: TERRAIN_SCALE.grassMaxHeightMeters * worldUnitsPerMeter,
+    lagoonCenterX: LAGOON_CONFIG.centerX,
+    lagoonCenterZ: LAGOON_CONFIG.centerZ,
+    lagoonRadiusX: LAGOON_CONFIG.radiusX,
+    lagoonRadiusZ: LAGOON_CONFIG.radiusZ,
+    lagoonDepth: LAGOON_CONFIG.depth,
+    minGrassGroundY: LAGOON_CONFIG.grassMinHeight,
     seed: 0x0cea71,
   };
 }
@@ -221,7 +265,7 @@ function generateGrassSectorsForCells(
   const sectors: GrassSector[] = [];
   for (const cell of cells) {
     const sector = generateGrassSector(request, cell.q, cell.r);
-    if (sector) sectors.push(sector);
+    if (sector && conformGrassSectorToTerrain(sector)) sectors.push(sector);
   }
   return sectors;
 }

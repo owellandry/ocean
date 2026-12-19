@@ -1,11 +1,22 @@
 export const TERRAIN_CONFIG = {
-  size: 500,
-  grassTufts: 400_000,
-  groundSegments: 80,
+  size: 9_000,
+  grassTufts: 129_600_000,
+  groundSegments: 240,
+  spawnX: 0,
+  spawnZ: 3_780,
   /** Flat-to-vertex length of a grass sector, in meters. */
   hexSideMeters: 5,
   /** Four candidate rings extend visibility; the camera frustum filters out unseen sectors. */
   activeRings: 4,
+} as const;
+
+export const LAGOON_CONFIG = {
+  centerX: 0,
+  centerZ: 0,
+  radiusX: 3_570,
+  radiusZ: 3_150,
+  depth: 250,
+  grassMinHeight: -60,
 } as const;
 
 export const GRASS_LOD = [
@@ -15,7 +26,7 @@ export const GRASS_LOD = [
   { maxRing: 99, density: 0.3, segments: 1, widthMul: 1.8 },
 ] as const;
 
-/** The meadow is 50 × 50 m while retaining the existing 500-unit terrain. */
+/** World dimensions use 10 units per meter. */
 export const TERRAIN_SCALE = {
   worldUnitsPerMeter: 10,
   characterHeightMeters: 1.8,

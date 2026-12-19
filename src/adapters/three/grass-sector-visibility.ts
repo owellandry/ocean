@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { activeGrassCells, hexCenter, type GrassCell, type GrassSectorRequest } from '@/features/terrain';
+import {
+  activeGrassCells,
+  hexCenter,
+  type GrassCell,
+  type GrassSectorRequest,
+} from '@/features/terrain';
 
 export class GrassSectorVisibility {
   private readonly cameraViewProjection = new THREE.Matrix4();
@@ -45,7 +50,11 @@ export class GrassSectorVisibility {
       const center = hexCenter(cell.q, cell.r, this.request.hexSide);
       this.visibleCenter.set(center.x, this.request.maxHeight / 2, center.z);
       this.visibleBounds.center.copy(this.visibleCenter);
-      this.visibleBounds.radius = this.request.hexSide + this.request.maxHeight;
+      const verticalReach = Math.abs(this.request.minGrassGroundY ?? 0) + this.request.maxHeight;
+      this.visibleBounds.radius = Math.hypot(
+        this.request.hexSide + this.request.maxHeight,
+        verticalReach,
+      );
       return this.viewFrustum.intersectsSphere(this.visibleBounds);
     });
   }

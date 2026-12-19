@@ -1,4 +1,8 @@
-import { generateGrassSector, type GrassSectorRequest } from '@/features/terrain';
+import {
+  conformGrassSectorToTerrain,
+  generateGrassSector,
+  type GrassSectorRequest,
+} from '@/features/terrain';
 
 interface GrassWorkerRequest {
   request: GrassSectorRequest;
@@ -17,7 +21,7 @@ workerScope.onmessage = (event) => {
   const { request, q, r } = event.data;
   try {
     const sector = generateGrassSector(request, q, r);
-    if (!sector) {
+    if (!sector || !conformGrassSectorToTerrain(sector)) {
       workerScope.postMessage({ q, r, matrices: null });
       return;
     }

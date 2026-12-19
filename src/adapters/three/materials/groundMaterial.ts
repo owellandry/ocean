@@ -21,7 +21,7 @@ export function makeGroundMaterial(
   u: BladeUniforms & GroundUniforms,
   baseColor?: THREE.Color,
 ): THREE.MeshLambertMaterial {
-  const mat = new THREE.MeshLambertMaterial({ side: THREE.FrontSide });
+  const mat = new THREE.MeshLambertMaterial({ side: THREE.FrontSide, vertexColors: true });
   if (baseColor) mat.color.copy(baseColor);
 
   mat.onBeforeCompile = (shader) => {

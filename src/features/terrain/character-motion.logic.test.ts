@@ -123,3 +123,16 @@ test('el personaje no sale del prado', () => {
   state = stepCharacter(state, { wishX: wish.x, wishZ: wish.z, jump: false, dt: 1 / 60 }, tuning);
   expect(state.x).toBe(tuning.maxX);
 });
+
+test('el suelo sigue la altura del terreno al desplazarse', () => {
+  const slopedTuning = { ...tuning, groundHeightAt: (x: number) => x * 2 };
+  const state = stepCharacter(
+    resting(),
+    { wishX: 1, wishZ: 0, jump: false, dt: 0.05 },
+    slopedTuning,
+  );
+
+  expect(state.x).toBeCloseTo(1.8);
+  expect(state.y).toBeCloseTo(tuning.groundY + state.x * 2);
+  expect(state.grounded).toBe(true);
+});

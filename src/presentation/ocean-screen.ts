@@ -8,14 +8,14 @@ export async function mountOceanScreen(
     <main class="relative h-screen w-full overflow-hidden bg-[#c6ded2] font-sans text-slate-900">
       <canvas
         data-terrain-canvas
-        aria-label="Pradera de 50 por 50 metros con hierba de hasta 60 centímetros"
+        aria-label="Laguna irregular sin agua, de aproximadamente 750 metros de ancho y hasta 25 metros de profundidad"
         class="absolute inset-0 h-full w-full"
       ></canvas>
 
       <header class="pointer-events-none absolute left-5 top-5 rounded-2xl border border-white/50 bg-white/35 px-5 py-4 shadow-lg backdrop-blur-md sm:left-8 sm:top-8">
         <p class="text-[10px] font-bold tracking-[0.35em] text-emerald-900/70">OCEAN · TERRENO</p>
-        <h1 class="mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">Pradera inicial</h1>
-        <p class="mt-1 text-xs text-emerald-950/70">50 × 50 m · Personaje 1.8 m · Pasto ≤ 60 cm</p>
+        <h1 class="mt-1 text-xl font-semibold text-emerald-950 sm:text-2xl">Laguna silvestre</h1>
+        <p class="mt-1 text-xs text-emerald-950/70">Terreno 900 × 900 m · Laguna aprox. 750 m · Profundidad máx. 25 m</p>
       </header>
 
       <div

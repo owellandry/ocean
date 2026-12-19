@@ -12,6 +12,8 @@ interface TerrainPlayerControllerOptions {
   camera: THREE.PerspectiveCamera;
   characterHeight: number;
   motionTuning: MotionTuning;
+  spawnX: number;
+  spawnZ: number;
 }
 
 const MOVE_CODES = new Set([
@@ -33,18 +35,23 @@ export class TerrainPlayerController {
   private motion: CharacterMotion;
   private jumpQueued = false;
   private yaw = 0;
-  private pitch = 0;
+  private pitch = -0.18;
 
   constructor(private readonly options: TerrainPlayerControllerOptions) {
+    const { characterHeight, motionTuning, spawnX, spawnZ } = options;
     this.motion = {
-      x: 0,
-      y: options.characterHeight / 2,
-      z: 0,
+      x: spawnX,
+      y: motionTuning.groundY + (motionTuning.groundHeightAt?.(spawnX, spawnZ) ?? 0),
+      z: spawnZ,
       velocityY: 0,
       grounded: true,
       yaw: 0,
     };
-    options.camera.position.set(0, options.characterHeight * 0.86, 0);
+    options.camera.position.set(
+      spawnX,
+      this.motion.y - characterHeight / 2 + characterHeight * 0.86,
+      spawnZ,
+    );
     options.camera.rotation.order = 'YXZ';
     options.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
 

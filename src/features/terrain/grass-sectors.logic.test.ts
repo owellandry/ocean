@@ -29,6 +29,12 @@ const meadow = (originX: number, originZ: number): GrassSectorRequest => ({
   maxWidth: 0.5,
   minHeight: 1.8,
   maxHeight: 6,
+  lagoonCenterX: 0,
+  lagoonCenterZ: 0,
+  lagoonRadiusX: 120,
+  lagoonRadiusZ: 100,
+  lagoonDepth: 25,
+  minGrassGroundY: -6,
   seed: 0x0cea71,
 });
 

@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { GrassSectorRequest } from '@/features/terrain';
+import {
+  hexCenter,
+  parseGrassSectorBuffer,
+  type GrassSector,
+  type GrassSectorRequest,
+} from '@/features/terrain';
 
 export interface TerrainData {
   dirtMask: Uint8Array;
@@ -22,6 +27,12 @@ export async function generateGrassSectors(params: GrassSectorRequest): Promise<
     maxWidth: params.maxWidth,
     minHeight: params.minHeight,
     maxHeight: params.maxHeight,
+    lagoonCenterX: params.lagoonCenterX,
+    lagoonCenterZ: params.lagoonCenterZ,
+    lagoonRadiusX: params.lagoonRadiusX,
+    lagoonRadiusZ: params.lagoonRadiusZ,
+    lagoonDepth: params.lagoonDepth,
+    minGrassGroundY: params.minGrassGroundY,
     seed: params.seed,
   });
 
@@ -34,6 +45,21 @@ export async function generateGrassSectors(params: GrassSectorRequest): Promise<
     return copy;
   }
   throw new Error('La respuesta de sectores no es un buffer binario.');
+}
+
+export async function generateGrassSectorWithRust(
+  params: GrassSectorRequest,
+  q: number,
+  r: number,
+): Promise<GrassSector | null> {
+  const center = hexCenter(q, r, params.hexSide);
+  const buffer = await generateGrassSectors({
+    ...params,
+    rings: 0,
+    originX: center.x,
+    originZ: center.z,
+  });
+  return parseGrassSectorBuffer(buffer).find((sector) => sector.q === q && sector.r === r) ?? null;
 }
 
 export async function generateTerrain(params: TerrainParams): Promise<TerrainData> {

@@ -3,6 +3,7 @@
 import { GRASS_LOD } from './terrain.shared';
 
 const scratch = new Float32Array(1);
+const littleEndian = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
 
 /** Round to f32 the way Rust `as f32` and f32 arithmetic do. */
 function f32(value: number): number {
@@ -21,6 +22,12 @@ export interface GrassSectorRequest {
   maxWidth: number;
   minHeight: number;
   maxHeight: number;
+  lagoonCenterX: number;
+  lagoonCenterZ: number;
+  lagoonRadiusX: number;
+  lagoonRadiusZ: number;
+  lagoonDepth: number;
+  minGrassGroundY: number;
   seed: number;
 }
 
@@ -209,11 +216,19 @@ export function parseGrassSectorBuffer(buffer: ArrayBuffer): GrassSector[] {
     offset += 4;
     const bladeCount = view.getUint32(offset, true);
     offset += 4;
-    const matrices = new Float32Array(bladeCount * 16);
-    read(matrices.byteLength);
-    for (let floatIndex = 0; floatIndex < matrices.length; floatIndex += 1) {
-      matrices[floatIndex] = view.getFloat32(offset, true);
-      offset += 4;
+    const matrixLength = bladeCount * 16;
+    const matrixByteLength = matrixLength * Float32Array.BYTES_PER_ELEMENT;
+    read(matrixByteLength);
+    let matrices: Float32Array;
+    if (littleEndian) {
+      matrices = new Float32Array(buffer, offset, matrixLength);
+      offset += matrixByteLength;
+    } else {
+      matrices = new Float32Array(matrixLength);
+      for (let floatIndex = 0; floatIndex < matrices.length; floatIndex += 1) {
+        matrices[floatIndex] = view.getFloat32(offset, true);
+        offset += Float32Array.BYTES_PER_ELEMENT;
+      }
     }
     sectors.push({ q, r, matrices });
   }

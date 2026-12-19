@@ -3,6 +3,7 @@ import {
   GRASS_LOD,
   activeGrassCells,
   cellSeed,
+  conformGrassSectorToTerrain,
   generateGrassSector,
   grassCellAt,
   grassSectorKey,
@@ -35,6 +36,12 @@ export interface GrassSectorWorkerResult {
   error?: string;
 }
 
+type NativeGrassSectorGenerator = (
+  request: GrassSectorRequest,
+  q: number,
+  r: number,
+) => Promise<GrassSector | null>;
+
 const GRASS_SECTOR_REVEAL_SECONDS = 0.42;
 const LOOKAHEAD_SECONDS = 0.32;
 const MAX_LOOKAHEAD_YAW = Math.PI * 0.4;
@@ -65,6 +72,7 @@ export class GrassSectorStreamer {
   private worker: Worker | null;
   private lastCameraYaw = 0;
   private lookYawVelocity = 0;
+  private disposed = false;
 
   private readonly onWorkerMessage = (event: MessageEvent<GrassSectorWorkerResult>) => {
     const result = event.data;
@@ -107,6 +115,7 @@ export class GrassSectorStreamer {
     initialSectors: GrassSector[],
     worker: Worker | null,
     visibility: GrassSectorVisibility = new GrassSectorVisibility(request),
+    private readonly nativeSectorGenerator?: NativeGrassSectorGenerator,
   ) {
     this.worker = worker;
     this.visibility = visibility;
@@ -135,6 +144,7 @@ export class GrassSectorStreamer {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stopWorker();
     for (const [key, mesh] of this.grassMeshes) {
       this.scene.remove(mesh);
@@ -236,16 +246,7 @@ export class GrassSectorStreamer {
       this.pendingKeys.delete(key);
       if (!this.isDesired(key) || this.grassMeshes.has(key) || this.inFlightKeys.has(key)) return;
 
-      if (this.worker) {
-        this.inFlightKeys.add(key);
-        this.worker.postMessage({ request: this.request, q: next.q, r: next.r });
-      } else {
-        const sector = generateGrassSector(this.request, next.q, next.r);
-        if (sector && this.isDesired(key)) {
-          if (this.wantedSectorKeys.has(key)) this.mount(sector);
-          else this.readySectors.push(sector);
-        }
-      }
+      this.requestSector(next);
     }
   }
 
@@ -331,6 +332,40 @@ export class GrassSectorStreamer {
     return this.wantedSectorKeys.has(key) || this.prefetchSectorKeys.has(key);
   }
 
+  private requestSector(cell: GrassCell): void {
+    const key = grassSectorKey(cell);
+    if (this.nativeSectorGenerator) {
+      this.inFlightKeys.add(key);
+      void this.nativeSectorGenerator(this.request, cell.q, cell.r).then((sector) => {
+        this.inFlightKeys.delete(key);
+        if (this.disposed || !sector || !this.isDesired(key)) return;
+        this.readySectors.push(sector);
+      }).catch((error: unknown) => {
+        this.inFlightKeys.delete(key);
+        if (this.disposed || !this.isDesired(key)) return;
+        console.warn(`No se pudo generar el sector ${key} en Rust; se usará el respaldo:`, error);
+        this.generateWithWorkerOrLocally(cell);
+      });
+      return;
+    }
+    this.generateWithWorkerOrLocally(cell);
+  }
+
+  private generateWithWorkerOrLocally(cell: GrassCell): void {
+    const key = grassSectorKey(cell);
+    if (!this.isDesired(key)) return;
+    if (this.worker) {
+      this.inFlightKeys.add(key);
+      this.worker.postMessage({ request: this.request, q: cell.q, r: cell.r });
+      return;
+    }
+    const sector = generateGrassSector(this.request, cell.q, cell.r);
+    if (sector && conformGrassSectorToTerrain(sector) && this.isDesired(key)) {
+      if (this.wantedSectorKeys.has(key)) this.mount(sector);
+      else this.readySectors.push(sector);
+    }
+  }
+
   private drop(cell: GrassCell): void {
     const key = grassSectorKey(cell);
     const mesh = this.grassMeshes.get(key);
@@ -361,9 +396,19 @@ function createGrassMesh(
 
   const instanceData = new Float32Array(count * 2);
   let randomState = seed >>> 0;
+  let minGroundY = Infinity;
+  let maxGroundY = -Infinity;
   for (let index = 0; index < count; index += 1) {
     randomState = (Math.imul(randomState, 1_664_525) + 1_013_904_223) >>> 0;
-    instanceData[index * 2] = sampleMaskRed(dirtMask, sector.matrices[index * 16 + 12]!, sector.matrices[index * 16 + 14]!);
+    const matrixOffset = index * 16;
+    const groundY = sector.matrices[matrixOffset + 13]!;
+    minGroundY = Math.min(minGroundY, groundY);
+    maxGroundY = Math.max(maxGroundY, groundY);
+    instanceData[index * 2] = sampleMaskRed(
+      dirtMask,
+      sector.matrices[matrixOffset + 12]!,
+      sector.matrices[matrixOffset + 14]!,
+    );
     instanceData[index * 2 + 1] = randomState / 4_294_967_296;
   }
 
@@ -389,7 +434,13 @@ function createGrassMesh(
   mesh.receiveShadow = true;
 
   const center = hexCenter(sector.q, sector.r, hexSide);
-  mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(center.x, 0, center.z), hexSide + maxHeight);
+  const maxBladeY = maxGroundY + maxHeight;
+  const boundsCenterY = (minGroundY + maxBladeY) / 2;
+  const boundsHalfHeight = (maxBladeY - minGroundY) / 2;
+  mesh.boundingSphere = new THREE.Sphere(
+    new THREE.Vector3(center.x, boundsCenterY, center.z),
+    Math.hypot(hexSide + maxHeight, boundsHalfHeight),
+  );
   return { mesh, state: { geometries, total, tier, revealProgress: 0 } };
 }
 

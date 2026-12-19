@@ -1,4 +1,4 @@
-export { GRASS_LOD, TERRAIN_CONFIG, TERRAIN_SCALE } from './terrain.shared';
+export { GRASS_LOD, LAGOON_CONFIG, TERRAIN_CONFIG, TERRAIN_SCALE } from './terrain.shared';
 export type { TerrainRendererPort } from './terrain.shared';
 export {
   activeGrassCells,
@@ -23,3 +23,9 @@ export {
   wishFromAxes,
 } from './character-motion.logic';
 export type { CharacterMotion, MotionTuning } from './character-motion.logic';
+export {
+  canGrowGrassAt,
+  conformGrassSectorToTerrain,
+  grassPatchScoreAt,
+  terrainHeightAt,
+} from './terrain-height.logic';
