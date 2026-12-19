@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TERRAIN_CONFIG, type TerrainRendererPort } from '@/features/terrain';
-import { makeBladeGeometry, makeBladeMaterial, type BladeUniforms } from './materials/bladeMaterial';
-import { makeGroundMaterial, type GroundUniforms } from './materials/groundMaterial';
+import { makeBladeGeometry, makeBladeMaterial, type BladeUniforms } from '@/adapters/three/materials/bladeMaterial';
+import { makeGroundMaterial, type GroundUniforms } from '@/adapters/three/materials/groundMaterial';
 
 interface DirtPatch {
   x: number;
