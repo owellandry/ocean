@@ -7,6 +7,7 @@ import {
 } from '@/features/terrain';
 import { makeGroundMaterial, type GroundUniforms } from '@/adapters/three/materials/groundMaterial';
 import { makeSkyDome } from '@/adapters/three/sky';
+import { createLagoonWater, type LagoonWater } from '@/adapters/three/lagoon-water';
 import type { BladeUniforms } from '@/adapters/three/materials/bladeMaterial';
 
 export type TerrainUniforms = BladeUniforms & GroundUniforms;
@@ -17,6 +18,7 @@ export interface TerrainScene {
   camera: THREE.PerspectiveCamera;
   sky: THREE.Mesh;
   ground: THREE.Mesh;
+  water: LagoonWater;
   uniforms: TerrainUniforms;
   worldUnitsPerMeter: number;
   characterHeight: number;
@@ -155,6 +157,9 @@ export function createTerrainScene(canvas: HTMLCanvasElement): TerrainScene {
   ground.renderOrder = 1;
   scene.add(ground);
 
+  const water = createLagoonWater();
+  scene.add(water.mesh);
+
   const resize = () => {
     const width = canvas.clientWidth || window.innerWidth;
     const height = canvas.clientHeight || window.innerHeight;
@@ -172,6 +177,7 @@ export function createTerrainScene(canvas: HTMLCanvasElement): TerrainScene {
     camera,
     sky,
     ground,
+    water,
     uniforms,
     worldUnitsPerMeter,
     characterHeight,
@@ -180,6 +186,7 @@ export function createTerrainScene(canvas: HTMLCanvasElement): TerrainScene {
       resizeObserver.disconnect();
       ground.geometry.dispose();
       ground.material.dispose();
+      water.dispose();
       sky.geometry.dispose();
       sky.material.dispose();
       renderer.dispose();

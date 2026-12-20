@@ -8,7 +8,7 @@ export async function mountOceanScreen(
     <main class="relative h-screen w-full overflow-hidden bg-[#c6ded2] font-sans text-slate-900">
       <canvas
         data-terrain-canvas
-        aria-label="Laguna irregular sin agua, de aproximadamente 750 metros de ancho y hasta 25 metros de profundidad"
+        aria-label="Laguna irregular llena de agua estilizada, de aproximadamente 750 metros de ancho y hasta 25 metros de profundidad"
         class="absolute inset-0 h-full w-full"
       ></canvas>
 

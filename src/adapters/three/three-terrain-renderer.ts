@@ -45,6 +45,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       scene,
       sky,
       ground,
+      water,
       camera,
       uniforms: u,
       worldUnitsPerMeter,
@@ -54,8 +55,6 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
     // ── Load ground masks and the active grass sectors ──────────────────────
     const grassRequest = createGrassRequest(worldUnitsPerMeter);
-    let grassWorker = createGrassSectorWorker();
-    let nativeSectorGenerator = isTauri() ? generateGrassSectorWithRust : undefined;
     let dirtMask: Uint8Array;
     let patchMask: Uint8Array;
     try {
@@ -69,39 +68,55 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       patchMask = flat.slice();
     }
 
-    const visibility = new GrassSectorVisibility(grassRequest);
-    const initialCells = visibility.cellsInView(TERRAIN_CONFIG.spawnX, TERRAIN_CONFIG.spawnZ, camera);
-    sortGrassCellsByDistance(initialCells, TERRAIN_CONFIG.spawnX, TERRAIN_CONFIG.spawnZ, grassRequest.hexSide);
-    let sectors: GrassSector[];
-    const generateWithRust = nativeSectorGenerator;
-    if (generateWithRust) {
-      try {
-        const generated = await Promise.all(
-          initialCells.map((cell) => generateWithRust(grassRequest, cell.q, cell.r)),
-        );
-        sectors = generated.filter((sector): sector is GrassSector => sector !== null);
-      } catch (error) {
-        console.warn('No se pudieron generar los sectores iniciales en Rust; se usará el worker:', error);
-        nativeSectorGenerator = undefined;
-        sectors = [];
-      }
-    } else {
-      sectors = [];
-    }
-
-    if (!nativeSectorGenerator) {
-      if (grassWorker) {
+    let grassStreamer: GrassSectorStreamer | null = null;
+    if (TERRAIN_CONFIG.grassEnabled) {
+      let grassWorker = createGrassSectorWorker();
+      let nativeSectorGenerator = isTauri() ? generateGrassSectorWithRust : undefined;
+      const visibility = new GrassSectorVisibility(grassRequest);
+      const initialCells = visibility.cellsInView(TERRAIN_CONFIG.spawnX, TERRAIN_CONFIG.spawnZ, camera);
+      sortGrassCellsByDistance(initialCells, TERRAIN_CONFIG.spawnX, TERRAIN_CONFIG.spawnZ, grassRequest.hexSide);
+      let sectors: GrassSector[];
+      const generateWithRust = nativeSectorGenerator;
+      if (generateWithRust) {
         try {
-          sectors = await generateGrassSectorsInWorker(grassWorker, grassRequest, initialCells);
+          const generated = await Promise.all(
+            initialCells.map((cell) => generateWithRust(grassRequest, cell.q, cell.r)),
+          );
+          sectors = generated.filter((sector): sector is GrassSector => sector !== null);
         } catch (error) {
-          console.warn('No se pudieron generar los sectores iniciales en el worker:', error);
-          grassWorker.terminate();
-          grassWorker = null;
-          sectors = generateGrassSectorsForCells(grassRequest, initialCells);
+          console.warn('No se pudieron generar los sectores iniciales en Rust; se usará el worker:', error);
+          nativeSectorGenerator = undefined;
+          sectors = [];
         }
       } else {
-        sectors = generateGrassSectorsForCells(grassRequest, initialCells);
+        sectors = [];
       }
+
+      if (!nativeSectorGenerator) {
+        if (grassWorker) {
+          try {
+            sectors = await generateGrassSectorsInWorker(grassWorker, grassRequest, initialCells);
+          } catch (error) {
+            console.warn('No se pudieron generar los sectores iniciales en el worker:', error);
+            grassWorker.terminate();
+            grassWorker = null;
+            sectors = generateGrassSectorsForCells(grassRequest, initialCells);
+          }
+        } else {
+          sectors = generateGrassSectorsForCells(grassRequest, initialCells);
+        }
+      }
+
+      grassStreamer = new GrassSectorStreamer(
+        scene,
+        u,
+        grassRequest,
+        dirtMask,
+        sectors,
+        grassWorker,
+        visibility,
+        nativeSectorGenerator,
+      );
     }
 
     // ── Create noise textures from baked data ────────────────────────────────
@@ -110,18 +125,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     u.uDirtMask.value = dirtTexture;
     u.uPatchMask.value = patchTexture;
 
-    // ── One instanced mesh per active hex, with geometry/material LODs ───────
-    const grassStreamer = new GrassSectorStreamer(
-      scene,
-      u,
-      grassRequest,
-      dirtMask,
-      sectors,
-      grassWorker,
-      visibility,
-      nativeSectorGenerator,
-    );
-    const grassMeshes = grassStreamer.meshes;
+    const grassMeshes = grassStreamer?.meshes ?? new Map<string, THREE.InstancedMesh>();
 
     const halfMap = TERRAIN_CONFIG.size / 2 - characterRadius;
     const motionTuning: MotionTuning = {
@@ -151,6 +155,10 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
     const startTime = performance.now();
     let previousTime = startTime;
     let animationFrame = 0;
+    let touchingWater = false;
+    let waterStepDistance = 0;
+    let lastWaterPosition: { x: number; z: number } | null = null;
+    let lastWaterSplashTime = Number.NEGATIVE_INFINITY;
     let lastShadowX = playerController.currentMotion.x;
     let lastShadowY = playerController.currentMotion.y;
     let lastShadowZ = playerController.currentMotion.z;
@@ -178,8 +186,27 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
 
       playerController.update(dt);
       const motion = playerController.currentMotion;
-      grassStreamer.update(motion.x, motion.z, dt, camera);
+      grassStreamer?.update(motion.x, motion.z, dt, camera);
       u.uCharXZ.value.set(motion.x, motion.z);
+      const waterTime = (time - startTime) / 1000;
+      const footHeight = motion.y - characterHeight / 2;
+      const inWater = terrainHeightAt(motion.x, motion.z) < 0 && footHeight <= 0.8;
+      if (inWater) {
+        if (touchingWater && lastWaterPosition) {
+          waterStepDistance += Math.hypot(motion.x - lastWaterPosition.x, motion.z - lastWaterPosition.z);
+        }
+        if (!touchingWater || (waterStepDistance >= 28 && waterTime - lastWaterSplashTime >= 0.35)) {
+          water.splash(motion.x, motion.z, waterTime, touchingWater ? 0.75 : 1.25);
+          waterStepDistance = 0;
+          lastWaterSplashTime = waterTime;
+        }
+        lastWaterPosition = { x: motion.x, z: motion.z };
+      } else {
+        waterStepDistance = 0;
+        lastWaterPosition = null;
+      }
+      touchingWater = inWater;
+      water.setPlayerContact(motion.x, motion.z, inWater);
 
       if (motion.x !== lastShadowX || motion.y !== lastShadowY || motion.z !== lastShadowZ) {
         renderer.shadowMap.needsUpdate = true;
@@ -189,6 +216,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       }
 
       updateWind((time - startTime) / 1000);
+      water.update(waterTime);
       sky.position.copy(camera.position);
       renderer.render(scene, camera);
       if (debug) {
@@ -212,7 +240,7 @@ export class ThreeTerrainRenderer implements TerrainRendererPort {
       canvas.removeEventListener('webglcontextlost', onWebGLContextLost);
       canvas.removeEventListener('webglcontextrestored', onWebGLContextRestored);
       playerController.dispose();
-      grassStreamer.dispose();
+      grassStreamer?.dispose();
       terrainScene.dispose();
       dirtTexture.dispose();
       patchTexture.dispose();
